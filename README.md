@@ -23,6 +23,8 @@ If you want to include the BoltzTraP2 features also use
 
 `pip install cmake packaging pyfftw boltztrap2`
 
+The interface is tested with BoltzTraP2 releases 25.11 up to (excluding) 27; `pip install -e .[interpolation]` installs a release in that range, and `ldft` warns when the installed one lies outside it. `pyfftw` is optional: the interpolation used by `ldft` evaluates the band fit directly and performs no FFT.
+
 To return to your standard environment, simply use
 
 `deactivate`
@@ -69,12 +71,16 @@ The center point of LinReTraCe's input is the energy file, where all the necessa
 
 In the WIEN2k example we make use of the dipole matrix elements from the optic subpackage (`x optic`) whereas in the VASP example we interface the BoltzTraP2 band interpolation scheme via `--interp`. There the Peierls approximation is used based on optical elements consisting of band velocities and curvatures. For a full description, see the code publication and `ldft --help`.
 
+`--interp NSTARS` sets the number of star functions per DFT k-point, i.e. the flexibility of the fit; it does not refine any mesh. `--mesh nkx nky nkz` evaluates the fit on a new mesh and requires `--interp`. After the fit, a hold-out validation refits on 80% of the DFT k-points, reports the energy error near the chemical potential at the withheld ones, and warns when it exceeds k_BT at 300 K: the DFT mesh is then too coarse, and a denser `--mesh` cannot compensate (skip with `--novalidate`). `--optic --interp` combines DFT dipole elements at zero field with interpolated band curvatures for magnetic-field quantities; `--optic --mesh` is rejected, since the dipole elements exist only on the DFT mesh.
+
 **Wannier90** is interfaced with `lwann`:
 
 `lwann <wannier90 folder> --output wannier90_structure.hdf5`
 
 Please note that we provide the possibility to expand the reducible grid with `--kmesh nkx nky nkz` as well as sub-interface generic WIEN2k momemtum grids if the required `case.struct` and `case.klist` files are provided:
 `lwann <wannier90 folder> --wien2k --output wannier90_wien2k.hdf5`
+
+The required Wannier90 files are `case.nnkp`, `case_hr.dat`, and optionally `case.wout` and `case.win` (for `fermi_energy`; otherwise provide the electron count with `--charge`). Spinor Wannier functions (`spinor_projections`, spin-orbit coupling) are detected automatically; for SCDM projections (`auto_projections`) the orbital positions are taken from the final Wannier centres in `case.wout`, and `--soc` must be given if the functions are spinors. `--wout-centres` uses those final centres in place of the projection centres in general; they enter the inter-band elements through the generalised Peierls correction. To limit memory on dense meshes, `--bfield-intraonly` keeps the full (inter-band) optical elements but only the band-diagonal magnetic-field elements, and `--intraonly` keeps band-diagonal elements only.
 
 General **tight-binding models** are created with `ltb`. Simply provide a text file with the corresponding hopping parameters, atomic positions and lattice vectors and execute:
 
@@ -304,10 +310,10 @@ See `documentation/adaptive_kmesh.tex` for the algorithm and `ltb refine
 
 ### Scattering File
 Arbitrary (momentum, band, and spin dependent) scattering rates (quasi particle weights and energy shifts) are supported through a custom HDF5 scattering file. The workflow to create a custom file follows
-- Copy `lscat_template` from the installation folder into your working direction.
+- Copy `lscat_template` from the installation folder into your working directory, or run `lscat`, which writes it there (an existing copy is only replaced with `--force`).
 - Insert the linretrace folder into the system path.
 - Reference to correct energy file.
-- Define calculation axis ($\mu$ or $T$-scan).
+- Define calculation axis ($\mu$ or $T$-scan). An arbitrary, strictly increasing temperature list, e.g. that of an external self-energy calculation, is set with `defineTemperatureList`.
 - Define scattering rates as numpy array.
 Optionally: Define quasi particle weights and/or band shifts.
 - Execute script to generate LRTC scattering file.

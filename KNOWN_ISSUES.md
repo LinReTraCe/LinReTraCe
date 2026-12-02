@@ -20,7 +20,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-12-02 (patch epw-04).
+Last updated: 2026-12-02 (patch epw-05).
 
 ---
 
@@ -758,6 +758,83 @@ scale of the moments. Rounding the Wannier centres to the 6 decimals printed by
 moments of order 1e2. The extra components are then negligible and the
 transport results unchanged, but the file layout depends on noise. A relative
 threshold would make it stable.
+
+---
+
+### KI-17 — Band curvature of `lwann` / `ltb` omits the inter-band term (Hall)
+
+| | |
+|---|---|
+| Severity | **high** for magnetic-field quantities of multi-band models |
+| Confidence | confirmed for the expression (two-band reproducer); its use in `lwann` and `ltb` by reading the code |
+| Location | `structure/wannier.py:computeHamiltonian`, `structure/tb.py:_computeHk` (`curmat[:, n, n]`) |
+| Affects | `momentsDiagonalBfield`, hence `L11B`, `L12B`, `L22B`: Hall, Nernst, magnetoresistance |
+| Not affected | zero-field transport; single-band models; `ldft --interp` (true derivatives of the BoltzTraP2 fit) |
+
+The band-diagonal B-field moment needs the band curvature d²ε_n/dk_i dk_j.
+`lwann` and `ltb` take the band-diagonal element of the rotated second
+derivative, ⟨n|∂_i∂_j H|n⟩. Second-order perturbation theory gives
+
+    d²ε_n/dk_i dk_j = ⟨n|∂_i∂_j H|n⟩ + Σ_{m≠n} (v^i_nm v^j_mn + v^j_nm v^i_mn) / (ε_n − ε_m)
+
+and the sum is missing. Near an avoided crossing it dominates. Two-band model
+H = [[cos k, Δ], [Δ, −cos k]], Δ = 0.2, at k = 1.521:
+
+```
+<n|H''|n>  = +0.0121    d2e/dk2 (finite difference) = -4.5422
+```
+
+wrong in size and sign. A semimetal with band touchings near the Fermi level
+sits in exactly this regime.
+
+**For a fix.** The sum closes the band loop n→m→n and is therefore gauge
+invariant (unlike the inter-band B-field moments of KI-01). Two points need
+care: (1) `hvk` carries the generalised Peierls correction (the derivative in
+the convention with orbital positions) while `hck` does not; the formula needs
+both derivatives in the same convention, i.e. the matching second-order
+correction terms −i[ρ_i, ∂_j H] − i[ρ_j, ∂_i H] − [ρ_i, [ρ_j, H]] added to `hck`,
+or both taken without correction (the curvature is convention independent);
+(2) exactly degenerate pairs must be excluded from the sum (cf. KI-11).
+
+---
+
+### KI-18 — Dependency lower bounds are not tested
+
+| | |
+|---|---|
+| Severity | low |
+| Confidence | confirmed (no test runs on the declared floors) |
+| Location | `setup.py:install_requires` |
+
+`scipy>=1.10`, `h5py>=2.7`, `matplotlib>=2.2`, `ase>=3.17` and `spglib>=1.16`
+are floors nobody tests; several are years old, and spglib 2.x changed return
+types. `numpy>=1.26,<3` and the `interpolation` extra
+(`BoltzTraP2>=25.11,<27`) were set in patch bt-01. Known working sets:
+Python 3.14, numpy 2.4.4, scipy, h5py 3.16, matplotlib 3.11, ase 3.28,
+spglib 2.7, BoltzTraP2 26.3.1; and Python 3.12, numpy 2.5.3, scipy 1.18.1,
+h5py 3.16, ase 3.30, spglib 2.8 (test suite of the epw series). A fix tests the
+oldest declared and the newest allowed set, and declares only what that covers.
+
+---
+
+### KI-19 — Symmetry operations from the space-group number are in the standard setting
+
+| | |
+|---|---|
+| Severity | medium (wrong results possible for non-standard settings) |
+| Confidence | reading of the code and of the ASE deprecation notice |
+| Location | `structure/dft.py` (`symop_ase`), consumed by `structure/vasp.py` and the VASP branch of `structure/boltztrap.py` |
+
+Since patch bt-03 the space-group *number* comes from spglib (replacing the
+deprecated `ase.spacegroup.get_spacegroup`), but the operations are still built
+as `ase.spacegroup.Spacegroup(number).get_rotations()`: those of the standard
+setting, not of the cell as given. The VASP reader adopts them as `symop`,
+which then drives the star expansion and the symmetrisation of the optical
+elements. For a cell in a non-standard setting (permuted or rotated axes,
+another origin choice) the operations can be wrong for the actual lattice.
+Wien2k is unaffected: it reads its operations from `case.struct` and only
+compares the count. Fix: take the rotations from
+`spglib.get_symmetry_dataset(cell).rotations`, which refer to the given cell.
 
 ---
 
@@ -1554,6 +1631,76 @@ without `--intraonly`, now 171 MB. All three calls now pass it.
 
 ---
 
+### KI-R28 — `ldft --mesh` produced no new mesh, and interpolation errors were hidden
+
+*Closed by patches bt-01 and bt-02 (September 2026).* Severity medium.
+
+- On NumPy ≥ 2.0, `BoltztrapInterpolation._generate_mesh` called the removed
+  `np.product` (both call sites on the `--mesh` path). `ldft` caught the
+  `AttributeError` and continued with a generic warning, so the output file
+  silently kept the original k-mesh. Now `np.prod`.
+- The `except` clause in `ldft` discarded the exception text: memory errors,
+  version problems and the above all looked alike. The message is now logged,
+  with a traceback under `--debug`, and a requested `--mesh` that was not
+  applied is reported.
+- `--mesh` without `--interp` was accepted and ignored; it is now an error, as
+  is `--optic --mesh` (checked before the fit).
+- `--abs` raised `AttributeError` (`args.truncate`; the argparse destination is
+  `trunc`).
+
+### KI-R29 — `_symmetrize` stored v_x·v_y in the xz slot
+
+*Closed by patch bt-02.* Severity medium. In `BoltztrapInterpolation._symmetrize`
+the index list `vk[:,:,[0,1,2,1,1,2]]` should read `[0,1,2,1,2,2]`, as at every
+other site in the tree. Only the six-component branch (non-orthogonal cells) is
+affected, and for most crystal systems the point group forces the off-diagonal
+components to vanish anyway: on rhombohedral a-As the xy and xz slots were
+bitwise identical but both ~1e-15, matching Wien2k's `symmat`. Wrong numbers
+arise for monoclinic and triclinic cells, or Cartesian frames rotated relative
+to the symmetry axes.
+
+### KI-R30 — BoltzTraP2 interface hygiene
+
+*Closed by patches bt-01 and bt-03.*
+
+- `DFTData` contained verbatim copies of four BoltzTraP2 methods, two with
+  latent `NameError`s (`BoltzTraP2.misc`, `collections`, `functools` not
+  imported). It now inherits from `BoltzTraP2.dft.DFTData` and overrides the
+  constructor only, so container and consumer (`fite.fitde3D`) stay in step
+  across releases. The dependency is four symbols; `check_btp2_version()` warns
+  outside the tested range.
+- Energies went eV → Ha with the literal `0.0367492929` (implying 27.211408 eV)
+  and back with `units.hartree2eV` (27.211325 eV): a relative error of 3.1e-6
+  even at the DFT k-points. `units.eV2hartree = 1/hartree2eV` makes the round
+  trip exact.
+- Dead imports and an unused `gen_bt2_metadata` call removed; `np.bool`
+  (removed in NumPy 1.24, reinstated in 2.0) replaced by `bool` in
+  `scripts/symmetrize_tightbinding.py`.
+- Console noise removed: BoltzTraP2's pyfftw notice (stderr, at import; no FFT
+  is used on this path) and the ASE `get_spacegroup` FutureWarning (see KI-19).
+- `ldft --help` rewritten: `--interp NSTARS` is the star-function multiplier
+  and refines no mesh; an epilog lists what every flag combination produces.
+
+### KI-R31 — Interpolation errors were invisible on the parent mesh
+
+*Closed by patch bt-02.* `fite.fitde3D` is an exact interpolant: it reproduces
+the DFT energies at the parent k-points to machine precision whatever the mesh
+density, so a badly under-resolved calculation looked perfect from the inside.
+`BoltztrapInterpolation.validate()` now refits on 80% of the parent points and
+reports the error at the withheld ones for states within 1 eV of μ, warning
+when it exceeds k_BT at 300 K (`ldft --novalidate` skips it). Wien2k, 20^3
+parent mesh, `--interp 3`:
+
+| system | hold-out rms | independent band path rms |
+|---|---|---|
+| SrVO3 (metal) | 0.008–0.010 eV | 0.005 eV |
+| a-As (semimetal) | 0.34–0.36 eV | 0.29 eV |
+
+The estimate is conservative by 1.2–2×. On a-As the error near μ is of the
+order of the band overlap, and finer output meshes (`--mesh`) cannot repair it.
+
+---
+
 ### PERF-R3 — Inter-band optics without inter-band B-field arrays (`--bfield-intraonly`)
 
 *Closed by patch epw-04.* `lwann` held per k-point and band pair: velocities
@@ -1583,6 +1730,19 @@ cell; 28 kB with the 9 non-orthogonal components). `test_lwann_bfield.py`
 checks that energies, band-diagonal and full inter-band optical elements are
 bitwise identical to the default run, band-diagonal B-field elements equal to
 1e-13, on both branches.
+
+---
+
+### PERF-R4 — `ldft --interp --mesh` ran out of memory on dense meshes
+
+*Closed by patch bt-02.* `fite.getBands` allocates all phase factors and their
+derivatives at once: measured 271 bytes per (equivalence class × k-point),
+with the number of equivalence classes set by the parent mesh and `--interp`.
+a-As with a 20^3 parent (2533 classes) on a 40^3 target (5761 irreducible
+points) needed 3.8 GB and was killed. `getBands_chunked` evaluates in chunks
+sized to `BTP2_MEMORY_BUDGET_GB` (2 GB); the same run then took 2.8 GB, and the
+results are bitwise independent of the chunk size (checked from 1 to 286
+chunks). `_symmetrize` was vectorised and chunked the same way.
 
 ---
 
