@@ -223,7 +223,8 @@ class ElectronicStructure(ABC):
       return None
 
   def _resolveKblock(self, kblock, memory_budget_gb, nbands, nrpoints, ndir,
-                     nsym=1, fullmoments=True, debug=False, label='k-blocking'):
+                     nsym=1, fullmoments=True, debug=False, label='k-blocking',
+                     fullbfield=None, fullvelocities=True):
     '''
     Choose the number of k-points evaluated per pass.
 
@@ -239,15 +240,21 @@ class ElectronicStructure(ABC):
 
     The OUTPUT arrays are independent of the block size and are reported so
     that a run which cannot fit regardless of blocking says so up front.
+    Per k-point: energies (8 nbands), stored velocities and curvatures (144
+    per band pair if *fullvelocities*, else per band), optical moments
+    (8 ndir per pair if *fullmoments*, else per band) and B-field moments
+    (432 per pair if *fullbfield*, else per band; defaults to *fullmoments*).
     '''
     per_k_transient = (24.0 * nrpoints + 1056.0 * nbands**2) * float(nsym)
     per_k_transient *= 1.5   # einsum intermediates
 
-    per_k_output = 8.0 * nbands + nbands**2 * (48.0 + 96.0)
-    if fullmoments:
-      per_k_output += nbands**2 * (8.0 * ndir + 432.0)
-    else:
-      per_k_output += nbands * (8.0 * ndir + 432.0)
+    if fullbfield is None:
+      fullbfield = fullmoments
+    pairs = lambda full: nbands**2 if full else nbands
+    per_k_output = 8.0 * nbands \
+                 + pairs(fullvelocities) * (48.0 + 96.0) \
+                 + pairs(fullmoments)    * 8.0 * ndir \
+                 + pairs(fullbfield)     * 432.0
     if debug:
       per_k_output += 176.0 * nbands**2
 
@@ -280,9 +287,11 @@ class ElectronicStructure(ABC):
     if output_gb > 8.0:
       logger.warning('The output arrays alone need ~{:.1f} GB and must be '
                      'held in full before writing; k-blocking cannot reduce '
-                     'this. Use intraonly if only band-diagonal elements are '
-                     'required (drops the dominant nbands^2 B-field term to '
-                     'nbands), or refine to fewer k-points.'.format(output_gb))
+                     'this. Use bfield_intraonly if the inter-band B-field '
+                     'elements are not needed (drops the dominant nbands^2 '
+                     'B-field term to nbands), intraonly if only band-diagonal '
+                     'elements are required, or refine to fewer '
+                     'k-points.'.format(output_gb))
     return kblock
 
   @staticmethod

@@ -20,7 +20,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-12-02 (patch epw-03).
+Last updated: 2026-12-02 (patch epw-04).
 
 ---
 
@@ -201,7 +201,9 @@ held fixed by policy.
 
 **Workaround in place.** `--intraonly` skips the per-k-point datasets entirely
 (output 3.23 s -> 0.02 s on the same case), at the cost of discarding
-inter-band elements.
+inter-band elements. Since patch epw-04, `--bfield-intraonly` keeps the
+inter-band optical elements and skips only `momentsBfield`, which halves the
+number of per-k-point datasets and removes the largest of them (see PERF-R3).
 
 **If it is ever revisited.** A backwards-compatible route exists: write the
 batched dataset *in addition*, mark it with an attribute, and have the reader
@@ -731,10 +733,13 @@ Wannier functions. When `case.nnkp` carries projections, `lwann` uses the
 hybrid / bond-centred functions the converged Wannier centres can move away
 from it, and the inter-band elements inherit the difference.
 
-Since patch epw-03 the final centres are already read from the 'Final State'
-block of `case.wout`, but only when `case.nnkp` has no centres (SCDM). A fix
-would offer them in the projection case too, e.g. an opt-in `--wout-centres`,
-or by default with a warning when the two sets differ noticeably.
+Since patch epw-03 the final centres are read from the 'Final State' block of
+`case.wout` when `case.nnkp` has no centres (SCDM). **Mitigated by patch
+epw-04:** `--wout-centres` (also for `lwann refine`) uses them in the
+projection case too and logs the largest distance between a Wannier centre and
+its projection centre. The default is unchanged, so existing results stay
+reproducible. Open question: whether the default should switch, or warn above
+some distance.
 
 ---
 
@@ -1534,6 +1539,50 @@ same band-diagonal elements), SCDM centres in Ang and Bohr against the plain
 run (inter-band elements to 2e-7), and that broken files raise instead of
 hanging. On the previous code it times out or fails in six places. See KI-15
 for the projection-centre case.
+
+---
+
+### KI-R27 — `lwann --intraonly` saved no memory
+
+*Closed by patch epw-04.* The memory-saving path of `computeHamiltonian`
+(`intraonly=True`: band-diagonal arrays only) was reached from `lwann refine`
+but not from plain `lwann`: its three `computeHamiltonian` calls (standard,
+`--dmft`, `--disorder`) did not pass the flag, and only `outputData` trimmed
+the arrays before writing. The file was correct, but the peak memory was that
+of the full run: 788 MB for a 16-orbital model on a 16^3 mesh, the same as
+without `--intraonly`, now 171 MB. All three calls now pass it.
+
+---
+
+### PERF-R3 — Inter-band optics without inter-band B-field arrays (`--bfield-intraonly`)
+
+*Closed by patch epw-04.* `lwann` held per k-point and band pair: velocities
+and curvatures (144 bytes), optical moments (24 or 72) and B-field moments
+(432). The velocities and curvatures are read by no consumer of the class, and
+the inter-band B-field moments are both the largest term and, for `n != m`,
+not trustworthy (KI-01). `--intraonly` drops them, but also the inter-band
+optical elements.
+
+New `--bfield-intraonly` (`lwann`, `lwann refine`; `bfield_intraonly` in
+`computeHamiltonian`, `outputData`, `WannGenerator`) keeps the full optical
+elements and computes only band-diagonal B-field elements, on both the
+reducible and the symmetrising branch. Under it, and under `--intraonly`, only
+band-diagonal velocities and curvatures are stored. The output memory model in
+`_resolveKblock` accounts for each term separately.
+
+Random 16-orbital model, 16^3 mesh, orthogonal cell:
+
+| mode | peak memory | wall time | file |
+|---|---|---|---|
+| default | 788 MB | 3.3 s | 516 MB |
+| `--bfield-intraonly` | 201 MB | 1.6 s | 62 MB |
+| `--intraonly` | 171 MB | 1.1 s | 31 MB |
+
+Output per k-point for 16 functions drops from 154 kB to 15 kB (orthogonal
+cell; 28 kB with the 9 non-orthogonal components). `test_lwann_bfield.py`
+checks that energies, band-diagonal and full inter-band optical elements are
+bitwise identical to the default run, band-diagonal B-field elements equal to
+1e-13, on both branches.
 
 ---
 

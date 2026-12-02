@@ -55,6 +55,8 @@ Optional arguments
     --soc                   Wannier90 calculation includes spin-orbit coupling.
     --nocorrection          Skip the Peierls correction term.
     --intraonly             Discard inter-band elements before writing.
+    --bfield-intraonly      Keep inter-band optical, drop inter-band B-field elements.
+    --wout-centres          Peierls correction with the final Wannier centres of case.wout.
     --kblock N              k-points per pass when building H(k).
     --max-memory GB         Budget for transient per-block arrays.
     --keep_intermediate     Keep intermediate mesh and HDF5 files.
@@ -195,6 +197,14 @@ Positional arguments
                              "avoids allocating the full (nband x nband) moment "
                              "arrays, which dominate memory for many-orbital "
                              "models.")
+    parser.add_argument("--bfield-intraonly", action="store_true",
+                        help="Keep the full (inter-band) optical elements but only the "
+                             "band-diagonal magnetic-field elements, the dominant memory "
+                             "term. Use the same setting as for the coarse mesh.")
+    parser.add_argument("--wout-centres", action="store_true",
+                        help="Generalised Peierls correction with the final Wannier "
+                             "centres of case.wout instead of the projection centres. "
+                             "Must match the run that produced the coarse mesh.")
     parser.add_argument("--kblock", type=int, default=None, metavar="N",
                         help="k-points evaluated per pass when building H(k). "
                              "Default: sized automatically from --max-memory. "
@@ -290,6 +300,8 @@ def main(argv: list[str] | None = None) -> int:
         soc               = args.soc,
         peierlscorrection = not args.nocorrection,
         intraonly         = args.intraonly,
+        bfield_intraonly  = args.bfield_intraonly,
+        woutcentres       = args.wout_centres,
         dims              = source_dims,
         kblock            = args.kblock,
         memory_budget_gb  = args.max_memory,

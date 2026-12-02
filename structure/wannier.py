@@ -29,12 +29,18 @@ class Wannier90Calculation(DftCalculation):
   intra + inter band magnetic optical elements ~ velocities**2 * curvature
   '''
 
-  def __init__(self, directory, charge, soc, **kwargs):
+  def __init__(self, directory, charge, soc, woutcentres=False, **kwargs):
+    '''
+      woutcentres : take the positions for the generalised Peierls correction
+                    from the final Wannier centres in case.wout* instead of
+                    the projection centres in case.nnkp (see _readNnkp).
+    '''
     logger.info("\nInitializing Wannier90 calculation.")
     super(Wannier90Calculation, self).__init__()
-    self.directory = directory
-    self.charge    = charge
-    self.soc       = soc
+    self.directory   = directory
+    self.charge      = charge
+    self.soc         = soc
+    self.woutcentres = woutcentres
 
     if isinstance(self.charge, float):
       if self.charge < 0: raise ValueError('Provided charge must be >= 0')
@@ -367,7 +373,8 @@ class Wannier90Calculation(DftCalculation):
       logger.debug(self.symop)
 
   def computeHamiltonian(self, peierlscorrection=True, kblock=None,
-                         memory_budget_gb=None, intraonly=False):
+                         memory_budget_gb=None, intraonly=False,
+                         bfield_intraonly=False):
     ''' calculate e(r), v(r), c(r)
         we need to generate:
           self.energies[[nkp,nband]]
@@ -394,6 +401,17 @@ class Wannier90Calculation(DftCalculation):
           The full (nband x nband) moment arrays are then never allocated,
           which removes the dominant memory term for many-orbital models.
           Sets opticfull/bopticfull to False, matching outputData(intraonly).
+        bfield_intraonly : bool
+          Keep the full (inter-band) optical elements but only the
+          band-diagonal B-field elements.  The full B-field array, 432 bytes
+          per band pair and k-point, is the dominant output term; this keeps
+          inter-band transport at zero field while dropping it.  Sets
+          bopticfull to False, matching outputData(bfield_intraonly).
+          Implied by intraonly.
+
+        Under intraonly or bfield_intraonly the stored velocities and
+        curvatures are band-diagonal only, (nkp, nband, 3) and (nkp, nband, 6):
+        the full matrices are not read by any consumer of this class.
     '''
 
     logger.info('Calculating Hamiltonian')
@@ -403,6 +421,9 @@ class Wannier90Calculation(DftCalculation):
       # (nband x nband) moment arrays (see the kblock discussion below)
       self.opticfull  = False
       self.bopticfull = False
+    if bfield_intraonly:
+      self.bopticfull = False
+    bdiag = intraonly or bfield_intraonly # B-field elements band-diagonal only
 
     ''' r vector for hv(k) in Cartesian coordinates'''
     prefactor_r = np.einsum('id,ri->dr', self.rvec, self.rlist)
@@ -447,13 +468,16 @@ class Wannier90Calculation(DftCalculation):
         kblock = self._resolveKblock(kblock, memory_budget_gb, nb, self.nrp,
                                      ndir, nsym=self.nsym,
                                      fullmoments=not intraonly,
+                                     fullbfield=not bdiag, fullvelocities=False,
                                      label='k-blocking (symmetrised)')
 
         if intraonly:
           loc_opticalMoments  = np.zeros((self.nkp,nb,ndir), dtype=np.float64)
-          loc_BopticalMoments = np.zeros((self.nkp,nb,3,3,3), dtype=np.complex128)
         else:
           loc_opticalMoments  = np.zeros((self.nkp,nb,nb,ndir), dtype=np.float64)
+        if bdiag:
+          loc_BopticalMoments = np.zeros((self.nkp,nb,3,3,3), dtype=np.complex128)
+        else:
           loc_BopticalMoments = np.zeros((self.nkp,nb,nb,3,3,3), dtype=np.complex128)
 
         loc_ek = np.zeros((self.nkp,nb), dtype=np.float64)
@@ -536,7 +560,11 @@ class Wannier90Calculation(DftCalculation):
 
           ''' take the mean over the optb matrix '''
           #           epsilon_cij v_a v_i c_bj -> abc
-          mb = self._bfieldMoment(levmatrix, velconj, vel, curmat)
+          if bfield_intraonly and not intraonly: # band-diagonal B-field only
+            mb = self._bfieldMoment(levmatrix, velconj[:,diag,diag,:],
+                                    vel[:,diag,diag,:], curmat[:,diag,diag,:,:])
+          else:
+            mb = self._bfieldMoment(levmatrix, velconj, vel, curmat)
           loc_BopticalMoments[k0:k1,...] = \
               mb.reshape((nk,self.nsym) + mb.shape[1:]).mean(axis=1)
           del mb, vel, velconj, curmat
@@ -547,9 +575,11 @@ class Wannier90Calculation(DftCalculation):
         self.BopticalMoments.append(loc_BopticalMoments)
         if intraonly:
           self.opticalDiag.append(loc_opticalMoments)
-          self.BopticalDiag.append(loc_BopticalMoments)
         else:
           self.opticalDiag.append(loc_opticalMoments[:,diag,diag,:])
+        if bdiag:
+          self.BopticalDiag.append(loc_BopticalMoments)
+        else:
           self.BopticalDiag.append(loc_BopticalMoments[:,diag,diag,...])
 
       else:
@@ -574,18 +604,24 @@ class Wannier90Calculation(DftCalculation):
 
         kblock = self._resolveKblock(kblock, memory_budget_gb, nb, self.nrp,
                                      ndir, nsym=1,
-                                     fullmoments=not intraonly, debug=debug)
+                                     fullmoments=not intraonly,
+                                     fullbfield=not bdiag,
+                                     fullvelocities=not bdiag, debug=debug)
 
         ''' output arrays (full size, unavoidable) '''
         ek_full = np.zeros((self.nkp, nb), dtype=np.float64)
-        vk_full = np.zeros((self.nkp, nb, nb, 3), dtype=np.complex128)
-        ck_full = np.zeros((self.nkp, nb, nb, 6), dtype=np.complex128)
+        if bdiag: # band-diagonal velocities / curvatures suffice
+          vk_full = np.zeros((self.nkp, nb, 3), dtype=np.complex128)
+          ck_full = np.zeros((self.nkp, nb, 6), dtype=np.complex128)
+          mb_full = np.zeros((self.nkp, nb, 3, 3, 3), dtype=np.complex128)
+        else:
+          vk_full = np.zeros((self.nkp, nb, nb, 3), dtype=np.complex128)
+          ck_full = np.zeros((self.nkp, nb, nb, 6), dtype=np.complex128)
+          mb_full = np.zeros((self.nkp, nb, nb, 3, 3, 3), dtype=np.complex128)
         if intraonly:
           vel2_full = np.zeros((self.nkp, nb, ndir), dtype=np.float64)
-          mb_full   = np.zeros((self.nkp, nb, 3, 3, 3), dtype=np.complex128)
         else:
           vel2_full = np.zeros((self.nkp, nb, nb, ndir), dtype=np.float64)
-          mb_full   = np.zeros((self.nkp, nb, nb, 3, 3, 3), dtype=np.complex128)
 
         ''' save the full hamiltonian and its derivatives
             if in debug mode and only for the reducible structure '''
@@ -654,8 +690,12 @@ class Wannier90Calculation(DftCalculation):
 
           ''' energies, velocities, curvatures '''
           ek_full[k0:k1] = ek.real
-          vk_full[k0:k1] = vk
-          ck_full[k0:k1] = ck
+          if bdiag:
+            vk_full[k0:k1] = vk[:,diag,diag,:]
+            ck_full[k0:k1] = ck[:,diag,diag,:]
+          else:
+            vk_full[k0:k1] = vk
+            ck_full[k0:k1] = ck
 
           ''' calculate optical elements'''
           vk_conj = np.conjugate(vk)
@@ -687,7 +727,11 @@ class Wannier90Calculation(DftCalculation):
               vel2_full[k0:k1,:,:,:6] = vel2.real
               vel2_full[k0:k1,:,:,6:] = vel2[:,:,:,3:].imag
             #           epsilon_cij v_a v_i c_bj -> abc
-            mb_full[k0:k1] = self._bfieldMoment(levmatrix, vk_conj, vk, curmat)
+            if bfield_intraonly: # band-diagonal B-field only
+              mb_full[k0:k1] = self._bfieldMoment(levmatrix, vk_conj[:,diag,diag,:],
+                                                  vk[:,diag,diag,:], curmat[:,diag,diag,:,:])
+            else:
+              mb_full[k0:k1] = self._bfieldMoment(levmatrix, vk_conj, vk, curmat)
           del vk, vk_conj, vel2, curmat
 
         if complex_energies:
@@ -700,12 +744,13 @@ class Wannier90Calculation(DftCalculation):
 
         self.opticalMoments.append(vel2_full)
         self.BopticalMoments.append(mb_full)
-        if intraonly:
-          # already band-diagonal
+        if intraonly: # already band-diagonal
           self.opticalDiag.append(vel2_full)
-          self.BopticalDiag.append(mb_full)
         else:
           self.opticalDiag.append(vel2_full[:,diag,diag,:])
+        if bdiag:     # already band-diagonal
+          self.BopticalDiag.append(mb_full)
+        else:
           self.BopticalDiag.append(mb_full[:,diag,diag,...])
 
     ''' after spin loop : truncate possible unnecessary data '''
@@ -798,10 +843,14 @@ class Wannier90Calculation(DftCalculation):
   #       self.BopticalDiag.append(mbdiag)
 
 
-  def outputData(self, fname, mu=None, intraonly=False):
-    ''' call the output function '''
+  def outputData(self, fname, mu=None, intraonly=False, bfield_intraonly=False):
+    ''' call the output function
+        intraonly        : write band-diagonal optical and B-field elements only
+        bfield_intraonly : write full optical, band-diagonal B-field elements '''
     if intraonly:
       self.opticfull = False
+      self.bopticfull = False
+    if bfield_intraonly:
       self.bopticfull = False
 
     ''' we either get mu=None (with self.charge = number)
@@ -1069,6 +1118,23 @@ class Wannier90Calculation(DftCalculation):
         self.nproj = int(nnkp.readline())
       logger.info('   Automatic projections (SCDM): no centres in case.nnkp')
       self.plist = self._readWannierCentres()
+      if self.plist is None:
+        logger.warning('No final Wannier centres in case.wout*: generalised Peierls '
+                       'correction switched off (affects inter-band elements only).')
+        self.plist = np.zeros((self.nproj, 3), dtype=np.float64)
+    elif self.woutcentres:
+      ''' converged Wannier centres instead of the projections' initial guess:
+          after disentanglement, or for hybrid / bond-centred functions, the
+          two can differ, and the inter-band elements follow (KI-15) '''
+      centres = self._readWannierCentres()
+      if centres is None:
+        logger.warning('--wout-centres: no final Wannier centres in case.wout*, '
+                       'keeping the projection centres of case.nnkp.')
+      else:
+        shift = np.linalg.norm((centres - self.plist) @ self.rvec, axis=1) # Angstrom
+        logger.info('   Using final Wannier centres; largest distance to its '
+                    'projection centre: {:.4f} Ang (function {})'.format(shift.max(), shift.argmax()+1))
+        self.plist = centres
     logger.info('   Number of projections: {}'.format(self.nproj))
 
     if spinor:
@@ -1100,12 +1166,13 @@ class Wannier90Calculation(DftCalculation):
   def _readWannierCentres(self):
     '''
       Final Wannier centres from the 'Final State' block of case.wout*, as
-      fractional coordinates of the real-space lattice. Needed when case.nnkp
-      carries no projection centres (SCDM). .wout prints Cartesian centres in
-      its length_unit, hence the conversion with self.lengthscale. If they
-      cannot be read, returns zeros with a warning: the generalised Peierls
-      correction, which enters the inter-band elements only, is then
-      switched off. Spin-polarised runs: centres of the first channel.
+      fractional coordinates of the real-space lattice, for the generalised
+      Peierls correction: needed when case.nnkp carries no projection centres
+      (SCDM), optional otherwise (woutcentres). .wout prints Cartesian
+      centres in its length_unit, hence the conversion with self.lengthscale.
+      Centres are not folded into the home cell: case_hr.dat refers to the
+      functions where they are. Returns None if they cannot be read; the
+      caller chooses the fallback. Spin-polarised runs: first channel.
     '''
     fwout   = self.fwoutaccess[0]
     pattern = re.compile(r'WF centre and spread\s+\d+\s+\(([^,]+),([^,]+),([^)]+)\)')
@@ -1123,9 +1190,8 @@ class Wannier90Calculation(DftCalculation):
       centres = []
 
     if len(centres) != self.nproj:
-      logger.warning('Could not read {} final Wannier centres from {}: generalised Peierls '
-                     'correction switched off (affects inter-band elements only).'.format(self.nproj, fwout))
-      return np.zeros((self.nproj, 3), dtype=np.float64)
+      logger.debug('Found {} final Wannier centres in {}, expected {}.'.format(len(centres), fwout, self.nproj))
+      return None
 
     logger.info('   Wannier centres read from {}'.format(fwout))
     cartesian = np.array(centres, dtype=np.float64) * self.lengthscale # Angstrom

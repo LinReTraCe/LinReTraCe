@@ -83,6 +83,8 @@ def parse_args(args=None):
   group.add_argument('--wien2k',  help='Use Wien2K k grid instead (case.struct, case.klist must be present in Wannier90 folder)', default=False, action='store_true')
   parser.add_argument('--nocorrection', help='Do not calculate the correction terms to the Peierls approximation', default=False, action='store_true')
   parser.add_argument('--intraonly', help='Only output intra elements', default=False, action='store_true')
+  parser.add_argument('--bfield-intraonly', help='Keep the full (inter-band) optical elements but only the band-diagonal magnetic-field elements. The full magnetic-field array dominates memory (432 bytes per band pair and k-point) and file size; use this whenever inter-band transport at zero field is wanted without inter-band B-field quantities.', default=False, action='store_true')
+  parser.add_argument('--wout-centres', help='Take the positions for the generalised Peierls correction from the final Wannier centres in case.wout instead of the projection centres in case.nnkp. Affects inter-band elements only; matters when the centres moved during the Wannierization (disentanglement, hybrid orbitals). Used automatically for SCDM (auto_projections).', default=False, action='store_true')
   parser.add_argument('--debug', help=argparse.SUPPRESS, default=False, action='store_true')
   parser.add_argument('--dmft', nargs='+', metavar='HDF5', help='One or more w2dynamics HDF5 output files. If supplied, a DMFT scattering file is written in addition to (or instead of a new) energy file. Multiple files are interpreted as runs at different temperatures and are sorted by ascending temperature automatically.')
   parser.add_argument('--energy-hdf5', help='Path to the existing LinReTraCe energy HDF5 to use as input for FullScattering (required when --dmft is given and the energy file has a non-default name).', default=None)
@@ -173,7 +175,7 @@ def main():
       error(str(e)+"\nExit.")
   else:
     try:
-      ham = Wannier90Calculation(args.system, args.charge, args.soc)
+      ham = Wannier90Calculation(args.system, args.charge, args.soc, woutcentres=args.wout_centres)
       ham.readData()
       if args.kmesh:
         ham.expandKmesh(np.array(args.kmesh, dtype=int))
@@ -189,11 +191,12 @@ def main():
           logger.warning(
             "Energy HDF5 '{}' not found.  "
             "Running plain lwann first to create it.".format(e_hdf5))
-          ham.computeHamiltonian(peierlscorrection = not args.nocorrection)
+          ham.computeHamiltonian(peierlscorrection = not args.nocorrection,
+                                 intraonly = args.intraonly, bfield_intraonly = args.bfield_intraonly)
           if args.charge:
-            ham.outputData(e_hdf5, intraonly=args.intraonly)
+            ham.outputData(e_hdf5, intraonly=args.intraonly, bfield_intraonly=args.bfield_intraonly)
           else:
-            ham.outputData(e_hdf5, mu=ham.efer, intraonly=args.intraonly)
+            ham.outputData(e_hdf5, mu=ham.efer, intraonly=args.intraonly, bfield_intraonly=args.bfield_intraonly)
 
         spin_avg = None if not args.no_spin_average else False
 
@@ -226,11 +229,12 @@ def main():
           logger.warning(
             "Energy HDF5 '{}' not found. "
             "Running plain lwann first to create it.".format(e_hdf5))
-          ham.computeHamiltonian(peierlscorrection = not args.nocorrection)
+          ham.computeHamiltonian(peierlscorrection = not args.nocorrection,
+                                 intraonly = args.intraonly, bfield_intraonly = args.bfield_intraonly)
           if args.charge:
-            ham.outputData(e_hdf5, intraonly=args.intraonly)
+            ham.outputData(e_hdf5, intraonly=args.intraonly, bfield_intraonly=args.bfield_intraonly)
           else:
-            ham.outputData(e_hdf5, mu=ham.efer, intraonly=args.intraonly)
+            ham.outputData(e_hdf5, mu=ham.efer, intraonly=args.intraonly, bfield_intraonly=args.bfield_intraonly)
         se_list = None
         if args.dmft:
           from structure.w2dyn import read_and_sort_temperatures
@@ -263,11 +267,12 @@ def main():
         )
       # ── standard lwann mode (unchanged) ─────────────────────────────
       elif not args.dmft:
-        ham.computeHamiltonian(peierlscorrection = not args.nocorrection)
+        ham.computeHamiltonian(peierlscorrection = not args.nocorrection,
+                               intraonly = args.intraonly, bfield_intraonly = args.bfield_intraonly)
         if args.charge:
-          ham.outputData(args.output, intraonly=args.intraonly)
+          ham.outputData(args.output, intraonly=args.intraonly, bfield_intraonly=args.bfield_intraonly)
         else:
-          ham.outputData(args.output, mu=ham.efer, intraonly=args.intraonly)
+          ham.outputData(args.output, mu=ham.efer, intraonly=args.intraonly, bfield_intraonly=args.bfield_intraonly)
     except Exception as e:
       error(str(e)+"\nExit.")
 

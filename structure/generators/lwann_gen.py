@@ -60,6 +60,14 @@ class WannGenerator:
         Discard inter-band elements before writing.  Also passed to
         computeHamiltonian, which then never allocates the full
         (nband x nband) moment arrays -- the dominant memory term.
+    bfield_intraonly : bool
+        Keep the full optical elements but only the band-diagonal B-field
+        elements, the dominant memory term (see computeHamiltonian).
+    woutcentres : bool
+        Generalised Peierls correction with the final Wannier centres of
+        case.wout instead of the projection centres.  Must match the run that
+        produced the coarse mesh, or the inter-band elements of refined and
+        inherited points differ.
     kblock : int or None
         k-points evaluated per pass inside computeHamiltonian.  None sizes
         the block from *memory_budget_gb*.
@@ -85,6 +93,8 @@ class WannGenerator:
         peierlscorrection: bool = True,
         intraonly: bool = False,
         dims=None,
+        bfield_intraonly: bool = False,
+        woutcentres: bool = False,
         kblock: "int | None" = None,
         memory_budget_gb: "float | None" = None,
         symop=None,
@@ -95,6 +105,8 @@ class WannGenerator:
         self.soc               = bool(soc)
         self.peierlscorrection = bool(peierlscorrection)
         self.intraonly         = bool(intraonly)
+        self.bfield_intraonly  = bool(bfield_intraonly)
+        self.woutcentres       = bool(woutcentres)
         self.dims              = dims
         self.kblock            = kblock
         self.memory_budget_gb  = memory_budget_gb
@@ -137,7 +149,8 @@ class WannGenerator:
         )
 
         t_read0 = time.perf_counter()
-        ham = Wannier90Calculation(str(self.directory), self.charge, self.soc)
+        ham = Wannier90Calculation(str(self.directory), self.charge, self.soc,
+                                   woutcentres=self.woutcentres)
         ham.readData()
         t_read = time.perf_counter() - t_read0
 
@@ -150,16 +163,19 @@ class WannGenerator:
             kblock            = self.kblock,
             memory_budget_gb  = self.memory_budget_gb,
             intraonly         = self.intraonly,
+            bfield_intraonly  = self.bfield_intraonly,
         )
         t_comp = time.perf_counter() - t_comp0
 
         t_out0 = time.perf_counter()
         if self.charge is not None:
             # charge fixed -> mu follows from the charge on this mesh
-            ham.outputData(output_path, intraonly=self.intraonly)
+            ham.outputData(output_path, intraonly=self.intraonly,
+                           bfield_intraonly=self.bfield_intraonly)
         else:
             # mu fixed -> charge is determined at mu and rounded (as in lwann)
-            ham.outputData(output_path, mu=self.mu, intraonly=self.intraonly)
+            ham.outputData(output_path, mu=self.mu, intraonly=self.intraonly,
+                           bfield_intraonly=self.bfield_intraonly)
         t_out = time.perf_counter() - t_out0
 
         size_mb = os.stat(output_path).st_size / 1e6
