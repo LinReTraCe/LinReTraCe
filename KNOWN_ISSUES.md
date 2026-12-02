@@ -20,7 +20,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-12-02 (patch epw-06).
+Last updated: 2026-12-02 (patch epw-07).
 
 ---
 
@@ -800,20 +800,7 @@ or both taken without correction (the curvature is convention independent);
 
 ### KI-18 — Dependency lower bounds are not tested
 
-| | |
-|---|---|
-| Severity | low |
-| Confidence | confirmed (no test runs on the declared floors) |
-| Location | `setup.py:install_requires` |
-
-`scipy>=1.10`, `h5py>=2.7`, `matplotlib>=2.2`, `ase>=3.17` and `spglib>=1.16`
-are floors nobody tests; several are years old, and spglib 2.x changed return
-types. `numpy>=1.26,<3` and the `interpolation` extra
-(`BoltzTraP2>=25.11,<27`) were set in patch bt-01. Known working sets:
-Python 3.14, numpy 2.4.4, scipy, h5py 3.16, matplotlib 3.11, ase 3.28,
-spglib 2.7, BoltzTraP2 26.3.1; and Python 3.12, numpy 2.5.3, scipy 1.18.1,
-h5py 3.16, ase 3.30, spglib 2.8 (test suite of the epw series). A fix tests the
-oldest declared and the newest allowed set, and declares only what that covers.
+Resolved by patch epw-07, see KI-R33.
 
 ---
 
@@ -1728,6 +1715,56 @@ symmetries, form a group and leave a crystal-specific function of k invariant
 (1e-16); end to end with BoltzTraP2, the irreducible-mesh sum equals the
 full-mesh sum to 1e-15. Wien2k `ldft --interp` output (SrVO3, a-As) is bitwise
 unchanged.
+
+---
+
+### KI-R33 — Dependency bounds were not tested (was KI-18)
+
+*Closed by patch epw-07.* `setup.py` declared floors nobody ran: `scipy>=1.10`,
+`h5py>=2.7`, `matplotlib>=2.2`, `ase>=3.17`, `spglib>=1.16`, no Python minimum,
+and for the `interpolation` extra `BoltzTraP2>=25.11`, of which only 26.3.1 had
+been run.
+
+Determined in fresh virtual environments: on Python 3.12 the oldest release of
+each compiled package with an installable wheel was taken (nothing older
+installs without compiling), and `ase` was bisected over its releases (≤ 3.21
+imports `distutils`, removed in Python 3.12). The whole Python suite then
+passes with exactly this set, on Python 3.10, 3.11 and 3.12:
+
+| package | floor | upper bound |
+|---|---|---|
+| Python | 3.10 | — |
+| numpy | 1.26.0 | < 3 |
+| scipy | 1.11.2 | < 2 |
+| h5py | 3.10.0 | < 4 |
+| matplotlib | 3.7.3 | < 4 |
+| ase | 3.22.0 | < 4 |
+| spglib | 2.4.0 | < 3 |
+| BoltzTraP2 (extra) | 26.3 | < 27 |
+
+The newest releases pass on Python 3.12, 3.13 and 3.14. BoltzTraP2 25.11.1
+does not build without a system-wide spglib C library (`spglib.h`); 26.3.1
+bundles it, builds in a plain virtual environment and passes with all other
+packages at their floors, NumPy 1.26.0 included. `BTP2_TESTED_MIN` in
+`structure/boltztrap.py` follows.
+
+New: `testsuite/run_python_tests.sh` runs every Python test and fails if any
+does; `testsuite/constraints-oldest.txt` pins the floors
+(`pip install -c testsuite/constraints-oldest.txt -e .`). The bisection found
+one test using `np.trapezoid` (NumPy ≥ 2.0 only); it now falls back to
+`np.trapz`. A new `test_plot_smoke.py` covers the matplotlib-based plotting,
+which no test touched before (`lprint` needs kernel output and is still not
+covered); it found KI-R34.
+
+### KI-R34 — `ltb run -p` crashed when plotting the density of states
+
+*Closed by patch epw-07.* `scripts/ltb/run.py` and the standalone `ltb-run`
+called `tb.calcDOS(...)`, a method that no longer exists: the calculation lives
+in `structure.dos.calcDOS(energies, weights, ...)`, which `postproc` already
+uses. `-p` drew the band plot and then stopped with `AttributeError`. Both
+call sites now compute DOS and number of states per spin on one common energy
+window (25% margin, as the former `windowsize=1.5`). Checked on graphene at
+half filling: N(μ) = 2.000 electrons, N → 4 at the top of the window.
 
 ---
 

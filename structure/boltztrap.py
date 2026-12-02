@@ -79,7 +79,7 @@ from structure.auxiliary import levicivita
     fite.getBands and the DFTData container inherited below -- so the surface
     that a new release can disturb is small.
 '''
-BTP2_TESTED_MIN = (25, 11)
+BTP2_TESTED_MIN = (26,  3)
 BTP2_TESTED_MAX = (27,  0)
 
 ''' Peak memory of fite.getBands, measured on this interface: it allocates

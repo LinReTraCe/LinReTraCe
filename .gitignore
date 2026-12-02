@@ -12,6 +12,7 @@
 # other text files
 *.dat
 *.txt
+!testsuite/constraints-oldest.txt
 
 # old backup files
 bkp*/**

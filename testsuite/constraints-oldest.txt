@@ -1,0 +1,16 @@
+# Oldest supported versions of the Python dependencies (the lower bounds in
+# setup.py). The full Python test suite passes with exactly this set on
+# Python 3.10 and 3.12; on Python 3.12 none of the compiled packages has an
+# installable wheel below these versions, and ase < 3.22 fails to import there
+# (it needs distutils, removed in 3.12).
+#
+# Test a release candidate against it in a fresh virtual environment:
+#   python3 -m venv venv-oldest && source venv-oldest/bin/activate
+#   pip install -c testsuite/constraints-oldest.txt -e .
+#   testsuite/run_python_tests.sh
+numpy==1.26.0
+scipy==1.11.2
+h5py==3.10.0
+matplotlib==3.7.3
+ase==3.22.0
+spglib==2.4.0

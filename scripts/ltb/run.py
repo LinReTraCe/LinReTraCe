@@ -269,7 +269,17 @@ def main(argv=None):
         plt.legend(loc='best')
         plt.show()
 
-        tb.calcDOS(gamma=0.03, npoints=10_000, windowsize=1.5)
+        # DOS and number of states per spin on one common energy window
+        # (structure.dos.calcDOS; windowsize 1.5 = 25% margin on each side)
+        from structure.dos import calcDOS
+        allene = np.concatenate([np.ravel(e) for e in tb.energies])
+        margin = 0.25 * (allene.max() - allene.min())
+        tb.dos, tb.nos = [], []
+        for ispin in range(tb.spins):
+            tb.dosaxis, dos, nos = calcDOS(tb.energies[ispin], tb.weights, gamma=0.03, npoints=10000,
+                                           emin=allene.min()-margin, emax=allene.max()+margin)
+            tb.dos.append(dos)
+            tb.nos.append(nos)
 
         fig = plt.figure()
         ax1 = fig.add_subplot(111)

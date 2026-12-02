@@ -23,11 +23,13 @@ If you want to include the BoltzTraP2 features also use
 
 `pip install cmake packaging pyfftw boltztrap2`
 
-The interface is tested with BoltzTraP2 releases 25.11 up to (excluding) 27; `pip install -e .[interpolation]` installs a release in that range, and `ldft` warns when the installed one lies outside it. `pyfftw` is optional: the interpolation used by `ldft` evaluates the band fit directly and performs no FFT.
+The interface is tested with BoltzTraP2 releases from 26.3 up to (excluding) 27; `pip install -e .[interpolation]` installs a release in that range, and `ldft` warns when the installed one lies outside it. Older releases build only against a system-wide spglib C library. `pyfftw` is optional: the interpolation used by `ldft` evaluates the band fit directly and performs no FFT.
 
 To return to your standard environment, simply use
 
 `deactivate`
+
+Python 3.10 or newer is required. The Python test suite runs with `testsuite/run_python_tests.sh` in the activated environment. `testsuite/constraints-oldest.txt` pins the oldest supported versions of the dependencies (the lower bounds in `setup.py`); installing with `pip install -c testsuite/constraints-oldest.txt -e .` into a fresh environment reproduces that set.
 
 ## Compilation
 

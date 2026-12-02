@@ -26,6 +26,9 @@ import sys
 
 import numpy as np
 
+# numpy >= 2.0: trapezoid; numpy 1.x: trapz (deprecated in 2.0)
+_trapezoid = getattr(np, 'trapezoid', None) or np.trapz
+
 _root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 if _root not in sys.path:
     sys.path.insert(0, _root)
@@ -61,7 +64,7 @@ def test_metric_is_the_L1_defect_not_the_signed_sum():
     band = _axis(4000, cluster=1e-2)
     _, defects, exact_total = panel_defects(band, T_K, GAMMA)
 
-    signed = abs(1.0 - float(np.trapezoid(df_da(band, T_K, GAMMA), band)))
+    signed = abs(1.0 - float(_trapezoid(df_da(band, T_K, GAMMA), band)))
     l1     = compute_error(band, T_K, GAMMA)
 
     assert l1 >= signed - 1e-12, 'L1 metric fell below the signed metric'
