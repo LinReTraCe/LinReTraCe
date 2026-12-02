@@ -77,7 +77,7 @@ def parse_args(args=None):
   parser.add_argument('system', help='Folder of Wannier90 calculation')
   parser.add_argument('-c', '--charge', type=float, help='Number of electrons in the provided bands. If not provided determine it.')
   parser.add_argument('-o', '--output', help='Outputname of hdf5 (default="lrtc-wann.hdf5")', default='lrtc-wann.hdf5')
-  parser.add_argument('--soc', help='Wannier90 calculation includes spin-orbit coupling. Necessary only for spin unpolarized calculations.', default=False, action='store_true')
+  parser.add_argument('--soc', help='Wannier90 calculation includes spin-orbit coupling (spinor Wannier functions, one electron per band). Detected automatically from spinor_projections in case.nnkp; needed only for SCDM (auto_projections), where case.nnkp does not show it. Ignored for spin-polarized calculations.', default=False, action='store_true')
   group = parser.add_mutually_exclusive_group(required=False)
   group.add_argument('--kmesh', nargs=3, help='Custom reducible momentum grid - must conform symmetries (8x8x5 -> 20x20x5)')
   group.add_argument('--wien2k',  help='Use Wien2K k grid instead (case.struct, case.klist must be present in Wannier90 folder)', default=False, action='store_true')

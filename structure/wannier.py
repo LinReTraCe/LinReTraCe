@@ -2,6 +2,7 @@
 
 from __future__ import print_function, division, absolute_import
 import os
+import re
 import glob
 import sys
 import logging
@@ -88,7 +89,8 @@ class Wannier90Calculation(DftCalculation):
     self.opticalBandMax = self.nproj
 
     if isinstance(self.charge, float):
-      if self.charge > 2*self.nproj:
+      # maximum: electrons per band (weightsum) x bands x spin channels
+      if self.charge > self.weightsum*self.nproj*self.spins:
         raise IOError('Provided charge is larger than possible in projected bands.')
 
     minarr = np.array([np.min(self.kpoints[:,i]) for i in range(3)])
@@ -979,8 +981,7 @@ class Wannier90Calculation(DftCalculation):
     self.rvec = []
     logger.info("Reading: {}".format(self.fnnkp))
     with open(str(self.fnnkp),'r') as nnkp:
-      while ( not nnkp.readline().startswith('begin real_lattice')):
-        pass
+      self._seekNnkpBlock(nnkp, 'real_lattice')
       for i in range(3):
         line = nnkp.readline()
         rx, ry, rz = float(line[:12]), float(line[12:24]), float(line[24:36])
@@ -1006,8 +1007,7 @@ class Wannier90Calculation(DftCalculation):
 
     self.kvec = []
     with open(str(self.fnnkp),'r') as nnkp:
-      while ( not nnkp.readline().startswith('begin recip_lattice')):
-        pass
+      self._seekNnkpBlock(nnkp, 'recip_lattice')
       for i in range(3):
         line = nnkp.readline()
         kx, ky, kz = float(line[:12]), float(line[12:24]), float(line[24:36])
@@ -1019,8 +1019,7 @@ class Wannier90Calculation(DftCalculation):
 
     with open(str(self.fnnkp),'r') as nnkp:
       self.kpoints = []
-      while ( not nnkp.readline().startswith('begin kpoints')):
-        pass
+      self._seekNnkpBlock(nnkp, 'kpoints')
       self.nkp = int(nnkp.readline())
       logger.info('   Number of kpoints: {}'.format(self.nkp))
       for i in range(self.nkp):
@@ -1031,20 +1030,106 @@ class Wannier90Calculation(DftCalculation):
         raise IOError('Wannier90 {} is not at the end of kpoints after reading'.format(str(self.fnnkp)))
     self.kpoints = np.array(self.kpoints, dtype=np.float64)
 
-    with open(str(self.fnnkp),'r') as nnkp:
-      while ( not nnkp.readline().startswith('begin projections')):
-        pass
-      self.nproj = int(nnkp.readline())
-      logger.info('   Number of projections: {}'.format(self.nproj))
-      self.plist = []
-      for i in range(self.nproj):
-        line = nnkp.readline()
-        rx, ry, rz = float(line[:10]), float(line[10:21]), float(line[21:32])
-        self.plist.append([rx,ry,rz])
-        nnkp.readline() # skip the one after
-      if not nnkp.readline().startswith('end projections'):
-        raise IOError('Wannier90 {} is not at the end of projections after reading'.format(str(self.fnnkp)))
-    self.plist = np.array(self.plist, dtype=np.float64)
+    ''' projection centres (fractional), used for the generalised Peierls
+        correction. Wannier90 (kmesh_write) writes one of three variants:
+          projections         2 lines per projection
+          spinor_projections  3 lines per projection (extra spin line);
+                              spinor Wannier functions, i.e. spin-orbit
+                              coupling; no plain 'projections' block then
+          auto_projections    SCDM: the count only, no centres; written
+                              next to an empty 'projections' block '''
+    self.plist = None
+    spinor     = False
+    for block, nlines in (('projections', 2), ('spinor_projections', 3)):
+      with open(str(self.fnnkp),'r') as nnkp:
+        if not self._seekNnkpBlock(nnkp, block, required=False):
+          continue
+        nproj = int(nnkp.readline())
+        if nproj == 0:
+          continue
+        plist = []
+        for i in range(nproj):
+          line = nnkp.readline()
+          rx, ry, rz = float(line[:10]), float(line[10:21]), float(line[21:32])
+          plist.append([rx,ry,rz])
+          for iskip in range(nlines-1): # orientation (+ spin) lines
+            nnkp.readline()
+        if not nnkp.readline().startswith('end {}'.format(block)):
+          raise IOError('Wannier90 {} is not at the end of {} after reading'.format(str(self.fnnkp), block))
+      self.nproj = nproj
+      self.plist = np.array(plist, dtype=np.float64)
+      spinor     = (block == 'spinor_projections')
+      break
+
+    if self.plist is None:
+      with open(str(self.fnnkp),'r') as nnkp:
+        if not self._seekNnkpBlock(nnkp, 'auto_projections', required=False):
+          raise IOError('Wannier90 {}: no projections found (neither projections, '
+                        'spinor_projections nor auto_projections).'.format(str(self.fnnkp)))
+        self.nproj = int(nnkp.readline())
+      logger.info('   Automatic projections (SCDM): no centres in case.nnkp')
+      self.plist = self._readWannierCentres()
+    logger.info('   Number of projections: {}'.format(self.nproj))
+
+    if spinor:
+      logger.info('   Spinor projections: spinor Wannier functions (spin-orbit coupling)')
+      if self.calctype == 2 and not self.soc:
+        # one electron per band; without --soc weightsum = 2 would double
+        # every occupation and density silently
+        logger.warning('Spinor Wannier functions detected without --soc: '
+                       'setting weightsum = 1 (one electron per band).')
+        self.soc       = True
+        self.weightsum = 1
+
+  def _seekNnkpBlock(self, nnkp, name, required=True):
+    '''
+      Advance the open case.nnkp handle to the line after 'begin <name>'.
+      Returns True if found. At the end of the file, raises IOError if the
+      block is required, else returns False (a missing block previously made
+      the search loop run forever).
+    '''
+    while True:
+      line = nnkp.readline()
+      if line == '':
+        if required:
+          raise IOError('Wannier90 {}: block "begin {}" not found.'.format(str(self.fnnkp), name))
+        return False
+      if line.startswith('begin {}'.format(name)):
+        return True
+
+  def _readWannierCentres(self):
+    '''
+      Final Wannier centres from the 'Final State' block of case.wout*, as
+      fractional coordinates of the real-space lattice. Needed when case.nnkp
+      carries no projection centres (SCDM). .wout prints Cartesian centres in
+      its length_unit, hence the conversion with self.lengthscale. If they
+      cannot be read, returns zeros with a warning: the generalised Peierls
+      correction, which enters the inter-band elements only, is then
+      switched off. Spin-polarised runs: centres of the first channel.
+    '''
+    fwout   = self.fwoutaccess[0]
+    pattern = re.compile(r'WF centre and spread\s+\d+\s+\(([^,]+),([^,]+),([^)]+)\)')
+    centres = []
+    try:
+      with open(str(fwout), 'r') as wout:
+        lines = wout.readlines()
+      final = max(i for i, line in enumerate(lines) if 'Final State' in line)
+      for line in lines[final+1:]:
+        match = pattern.search(line)
+        if match is None:
+          break
+        centres.append([float(x) for x in match.groups()])
+    except (IOError, OSError, ValueError):
+      centres = []
+
+    if len(centres) != self.nproj:
+      logger.warning('Could not read {} final Wannier centres from {}: generalised Peierls '
+                     'correction switched off (affects inter-band elements only).'.format(self.nproj, fwout))
+      return np.zeros((self.nproj, 3), dtype=np.float64)
+
+    logger.info('   Wannier centres read from {}'.format(fwout))
+    cartesian = np.array(centres, dtype=np.float64) * self.lengthscale # Angstrom
+    return cartesian @ np.linalg.inv(self.rvec) # rows of rvec = lattice vectors
 
   def _readHr(self):
     '''

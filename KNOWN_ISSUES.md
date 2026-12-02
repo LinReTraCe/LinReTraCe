@@ -20,7 +20,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-12-02 (patch epw-02).
+Last updated: 2026-12-02 (patch epw-03).
 
 ---
 
@@ -712,6 +712,47 @@ default up to a few orbitals and opt-in above. The same sampling could check
 Partial mitigation exists: `structure/meshrefine.py:axis_anisotropy` warns when
 symmetrising the measured axis anisotropy changes it by more than 10%, which is
 the symptom of a stored point group that overstates the Hamiltonian's.
+
+---
+
+### KI-15 — Generalised Peierls correction uses projection centres, not Wannier centres
+
+| | |
+|---|---|
+| Severity | medium (inter-band elements only) |
+| Confidence | reading of the code; size not measured |
+| Location | `structure/wannier.py:_readNnkp`, `computeHamiltonian` (`ri_minus_rj`) |
+| Affects | inter-band `moments` and `momentsBfield` of `lwann` |
+| Not affected | energies, band-diagonal elements (the correction commutes out of them) |
+
+The correction term `-i (rho_l - rho_l') H_ll'(k)` needs the positions of the
+Wannier functions. When `case.nnkp` carries projections, `lwann` uses the
+*projection* centres, i.e. the initial guess. After disentanglement or for
+hybrid / bond-centred functions the converged Wannier centres can move away
+from it, and the inter-band elements inherit the difference.
+
+Since patch epw-03 the final centres are already read from the 'Final State'
+block of `case.wout`, but only when `case.nnkp` has no centres (SCDM). A fix
+would offer them in the projection case too, e.g. an opt-in `--wout-centres`,
+or by default with a warning when the two sets differ noticeably.
+
+---
+
+### KI-16 — Number of stored optical components decided by an absolute 1e-6 threshold
+
+| | |
+|---|---|
+| Severity | low |
+| Confidence | confirmed (observed in `test_lwann_projections.py`) |
+| Location | `structure/wannier.py:computeHamiltonian`, end ("truncate possible unnecessary data") |
+
+For non-orthogonal cells `lwann` keeps the three imaginary components (9
+instead of 6) as soon as any one exceeds 1e-6 in absolute value, whatever the
+scale of the moments. Rounding the Wannier centres to the 6 decimals printed by
+`.wout` (relative change 1e-7) was enough to flip the layout of a model with
+moments of order 1e2. The extra components are then negligible and the
+transport results unchanged, but the file layout depends on noise. A relative
+threshold would make it stable.
 
 ---
 
@@ -1459,6 +1500,40 @@ per fractional step" printed by `inspect-mesh` and the `linspect`
 Brillouin-zone plot; the mesh-ratio suggestions, built from ratios, were
 unaffected. The exporter now writes `tb.kvec` unchanged, and
 `test_wannier_export.py` checks b_i · a_j = 2π δ_ij.
+
+---
+
+### KI-R26 — `lwann` hung on spin-orbit `.nnkp` files and rejected SCDM ones
+
+*Closed by patch epw-03.* Wannier90 writes one of three projection blocks
+(`kmesh_write`): `projections` (2 lines per projection),
+`spinor_projections` (3 lines, spinor Wannier functions, no plain block), or,
+for SCDM, an empty `projections` block plus `auto_projections` (count only,
+no centres).
+
+- **Hang.** Every block was located with
+  `while not readline().startswith('begin ...')`, which never ends at the end
+  of the file. Spin-orbit files (no `begin projections`) and any `.nnkp`
+  missing a block made `lwann` run forever. A helper `_seekNnkpBlock` now
+  raises `IOError` naming the missing block.
+- **Spin-orbit.** `spinor_projections` is read (3 lines per projection). Since
+  every band then holds one electron, `weightsum = 1` is set with a warning if
+  `--soc` was not given; before, a forgotten `--soc` would have doubled all
+  occupations silently. The charge bound in `readData` now reads electrons per
+  band × bands × spin channels instead of `2 × bands`.
+- **SCDM.** The empty `projections` block gave `nproj = 0` and failed with a
+  misleading "inconsistent number of projections". `auto_projections` is now
+  read, and the centres for the generalised Peierls correction come from the
+  'Final State' block of `case.wout` (Cartesian, in its `length_unit`). If none
+  are found they are zero, with a warning: inter-band elements then lack the
+  correction, band-diagonal ones are unaffected.
+
+`testsuite/tests/test_lwann_projections.py` checks a spin-doubled model written
+with `spinor_projections` against the plain model (same μ, every band twice,
+same band-diagonal elements), SCDM centres in Ang and Bohr against the plain
+run (inter-band elements to 2e-7), and that broken files raise instead of
+hanging. On the previous code it times out or fails in six places. See KI-15
+for the projection-centre case.
 
 ---
 
