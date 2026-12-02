@@ -20,7 +20,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-09-02 (patch 20-29).
+Last updated: 2026-12-02 (patch epw-01).
 
 ---
 
@@ -1379,6 +1379,50 @@ division`) instead of appearing as a bare `1` in the ratio, which invited the
 reading that a 2D system had a meaningful third component; and the verdict and
 recommendation moved to the end of the block, where the actionable line is
 visible.
+
+---
+
+### KI-R22 — `lscat` / `lscat_template`: crash, silent overwrite, two diverging copies
+
+*Closed by patch epw-01.* Four defects in the scattering-template tooling:
+
+- `lscat_template` called `sys.path.insert` without `import sys` and stopped
+  with `NameError` on its first statement.
+- `lscat` wrote `lscat_template` into the working directory on *every*
+  invocation, `--help` included, overwriting an existing (edited) copy without
+  asking. Now `--help` writes nothing, and an existing file is kept unless
+  `--force` is given.
+- `lscat` wrote its own embedded copy of the template, which had drifted from
+  the shipped file (no `sys.path` line, no temperature-list example). The
+  embedded string is now byte-identical to `lscat_template`;
+  `testsuite/tests/test_fullscattering.py` fails if the two diverge again. The
+  embedded copy is kept because `setup.py` installs `lscat` but not the
+  template file.
+- The example functions in `lscat` (`main_tempmode`, ...) used `np` without
+  importing numpy. They are never called, but copied code failed.
+
+### KI-R23 — `FullScattering`: no explicit temperature axis, wrong logarithmic μ grid, blocking prompt
+
+*Closed by patch epw-01.*
+
+- **Temperature axis.** Only linear or logarithmic grids could be defined,
+  but external self-energies (EPW, DMFT) come on their own temperature list.
+  New `defineTemperatureList(temps)` takes the list verbatim. It must be
+  finite, positive and strictly increasing: linretrace steps through the axis
+  from the last entry to the first and extrapolates μ from consecutive steps
+  (`main.F90`), so repeated or unsorted temperatures would break both the
+  ordering of the scattering array and the extrapolation.
+- **Logarithmic μ grid (severity medium).** With `mlog=True, muabs=False`,
+  `defineChemicalPotentials` shifted `self.mumin/mumax` by the DFT chemical
+  potential but built the grid from the *unshifted* arguments. The written
+  `muAxis` therefore omitted the offset whenever `mudft != 0`. The grid now
+  spans the shifted endpoints, which is what the kernel does for its own
+  MuMode grid. Linear grids and `muabs=True` were unaffected.
+- **Blocking prompt.** `createOutput` asked interactively before overwriting,
+  which hangs unattended scripts. New argument `overwrite`: `None` (default)
+  keeps the prompt, `True`/`False` decide without asking.
+- The Boltzmann constant now comes from `structure.units.kB_eV` instead of
+  two local literals (same value; cf. KI-05).
 
 ---
 

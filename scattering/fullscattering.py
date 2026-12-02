@@ -9,6 +9,8 @@ logger = logging.getLogger(__name__)
 import numpy as np
 import h5py
 
+from structure.units import kB_eV # eV / K, single source of the Boltzmann constant
+
 class FullScattering(object):
   '''
     class to define the most general scattering dependencies
@@ -60,7 +62,6 @@ class FullScattering(object):
     '''
     self.mumode   = False
     self.tempmode = True
-    kB            = 8.61733034e-5 # eV / K
     self.nt       = nt
     self.tmin     = tmin
     self.tmax     = tmax
@@ -69,8 +70,50 @@ class FullScattering(object):
       self.temps = np.linspace(tmin,tmax,nt, endpoint=True) # T interval on K
     else:
       self.temps = np.logspace(np.log10(tmin),np.log10(tmax),nt, endpoint=True) # T interval on K
-    self.betas = 1.0/(self.temps * kB) # beta interval on eV^-1
+    self.betas = 1.0/(self.temps * kB_eV) # beta interval on eV^-1
     self.mus = np.ones_like(self.temps, dtype=np.float64) * self.mudft
+
+    return self.temps
+
+  def defineTemperatureList(self, temps):
+    '''
+      Define the temperature axis from an explicit list, e.g. the
+      temperatures of an external self-energy calculation (EPW, DMFT, ...).
+      Alternative to defineTemperatures for axes that are neither linearly
+      nor logarithmically spaced. Sets the internal tempmode switch.
+
+      Parameters
+      ----------
+      temps : sequence of float
+          Temperatures [K]. Must be finite, positive and strictly
+          increasing: the scattering array passed to defineScatteringRates
+          is indexed along this axis (first index = temps[0]), and linretrace
+          steps through it from the last entry to the first, extrapolating
+          the chemical potential from consecutive steps.
+
+      Returns
+      -------
+      ndarray
+          The temperature axis [K] as stored.
+    '''
+    temps = np.array(temps, dtype=np.float64)
+    if temps.ndim != 1 or temps.size < 1:
+      raise ValueError('Temperature list must be a non-empty one-dimensional sequence.')
+    if not np.all(np.isfinite(temps)) or np.any(temps <= 0.0):
+      raise ValueError('Temperatures must be finite and positive.')
+    if np.any(np.diff(temps) <= 0.0):
+      raise ValueError('Temperatures must be strictly increasing (sort them, and '
+                       'the scattering array with them, before calling).')
+
+    self.mumode   = False
+    self.tempmode = True
+    self.nt       = temps.size
+    self.tmin     = temps[0]
+    self.tmax     = temps[-1]
+
+    self.temps = temps
+    self.betas = 1.0/(self.temps * kB_eV) # beta interval on eV^-1
+    self.mus   = np.ones_like(self.temps, dtype=np.float64) * self.mudft
 
     return self.temps
 
@@ -82,7 +125,6 @@ class FullScattering(object):
     '''
     self.tempmode = False
     self.mumode   = True
-    kB            = 8.61733034e-5 # eV / K
 
     self.nmu      = nmu
     self.mumin    = mumin
@@ -96,13 +138,15 @@ class FullScattering(object):
       self.mumin += self.mudft
       self.mumax += self.mudft
 
+    # both grids span the shifted endpoints, as the linretrace kernel does
+    # for its own MuMode grid (main.F90: shift first, then space)
     if not mlog:
       self.mus   = np.linspace(self.mumin, self.mumax, self.nmu, endpoint=True) # eV
     else:
-      self.mus   = np.logspace(np.log10(mumin),np.log10(mumax),nmu, endpoint=True)
+      self.mus   = np.logspace(np.log10(self.mumin),np.log10(self.mumax),self.nmu, endpoint=True)
 
     self.temps = np.ones_like(self.mus, dtype=np.float64) * temp
-    self.betas = 1.0/(self.temps * kB) # beta interval on eV^-1
+    self.betas = 1.0/(self.temps * kB_eV) # beta interval on eV^-1
 
     return self.mus
 
@@ -155,14 +199,28 @@ class FullScattering(object):
     except:
       raise IOError('Bandshift array shape mismatch')
 
-  def createOutput(self, outname):
+  def createOutput(self, outname, overwrite=None):
+    '''
+      Write the scattering HDF5 file.
+
+      Parameters
+      ----------
+      outname : str
+          Output file name.
+      overwrite : bool or None
+          Behaviour if outname already exists. None (default) asks
+          interactively; True overwrites; False leaves the file untouched
+          and returns. Pass a bool in unattended scripts, where the prompt
+          would block.
+    '''
     if (not self.mumode) and (not self.tempmode):
       raise IOError('Neither temperature or mu mode have been set')
 
     if os.path.isfile(outname):
-      print('Output file already exists!')
-      overwrite = self.inputmethod('Overwrite? (y/N) ').strip().lower()
-      if overwrite not in ['y','yes']:
+      if overwrite is None:
+        print('Output file already exists!')
+        overwrite = self.inputmethod('Overwrite? (y/N) ').strip().lower() in ['y','yes']
+      if not overwrite:
         logger.info('File will not be overwritten.\nExiting.')
         return
 

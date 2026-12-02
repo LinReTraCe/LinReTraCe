@@ -1,9 +1,12 @@
 #! /usr/bin/env python3
 
 from __future__ import print_function, division, absolute_import
+import os
 import sys
 import logging
+import argparse
 
+import numpy as np
 from   scattering.fullscattering import FullScattering
 
 '''
@@ -213,36 +216,58 @@ def setLogger():
   return logger
 
 def main():
-  template = '''#! /usr/bin/env python
+  ''' write the scattering-file template into the current directory '''
+  parser = argparse.ArgumentParser(
+    description='Write lscat_template, a script template for custom scattering '
+                'files, into the current directory.')
+  parser.add_argument('--force', default=False, action='store_true',
+                      help='Overwrite an existing lscat_template.')
+  args = parser.parse_args()
+
+  # Must stay identical to the lscat_template file shipped next to this
+  # script (testsuite/tests/test_fullscattering.py checks it).
+  template = r"""#! /usr/bin/env python3
 
 from __future__ import print_function, division, absolute_import
+import sys
 import numpy as np
+
+''' insert the linretrace path here to get access to the FullScattering class
+    (not needed if LinReTraCe is installed or on PYTHONPATH) '''
+sys.path.insert(0,'/home/user/linretrace')
 from  scattering.fullscattering import FullScattering
 
-\'\'\' define object via lrtc energy file \'\'\'
+''' define object via lrtc energy file '''
 scatobj = FullScattering('tb-60-60-60-irr.hdf5')
 
-\'\'\' get dependencies \'\'\'
+''' get dependencies '''
 spins, nkp, nbands = scatobj.getDependencies()
 kgrid              = scatobj.getMomentumGrid() # [ nkp, 3 ]
 energies           = scatobj.getEnergies()     # [ spins, nkp, nbands ]
 mudft              = scatobj.mudft             # DFT chemical potential
 
-\'\'\' define temperature grid:
+''' define temperature grid:
     tmin: minimum temperature [K]
     tmax: maximum temperature [K]
     nt  : number of temperature steps
     optional tlog: True  - logarithmic steps
                    False - linear steps
                    (default: False)
-\'\'\'
+'''
 nt = 100 # steps
-scatobj.defineTemperatures(tmin = 10, \\
-                           tmax = 300, \\
-                           nt   = nt, \\
+scatobj.defineTemperatures(tmin = 10, \
+                           tmax = 300, \
+                           nt   = nt, \
                            tlog = True)
 
-\'\'\' or chemical potential grid:
+''' or an explicit temperature list, e.g. the temperatures of an external
+    self-energy calculation: finite, positive, strictly increasing [K].
+    The first axis of the scattering array follows this order.
+'''
+# temps = scatobj.defineTemperatureList([10., 20., 50., 100., 200., 300.])
+# nt    = len(temps)
+
+''' or chemical potential grid:
     temp:  temperature [K]
     mumin: minimum chemical potential [eV]
     mumax: maximum chemical potential [eV]
@@ -253,27 +278,34 @@ scatobj.defineTemperatures(tmin = 10, \\
     optional muabs: True  - provided mumin/mumax values are absolute values
                     False - provided mumin/mumax values are relative to DFT chemical potential
                     (default: False)
-\'\'\'
-# scatobj.defineChemicalPotentials(temp = 300, \\
-#                                  mumin = -3, \\
-#                                  mumax = +3, \\
-#                                  nmu   = nt, \\
-#                                  mlog  = False, \\
+    '''
+# scatobj.defineChemicalPotentials(temp = 300, \
+#                                  mumin = -3, \
+#                                  mumax = +3, \
+#                                  nmu   = nt, \
+#                                  mlog  = False, \
 #                                  muabs = False)
 
-\'\'\' define Gamma, Z and energy shift dependence \'\'\'
+''' define Gamma, Z and energy shift dependence '''
 gamma = np.ones((nt, spins, nkp, nbands), dtype=np.float64)
 gamma *= 1e-3
 qpweight = np.ones_like(gamma, dtype=np.float64)
 bandshift = np.zeros_like(gamma, dtype=np.float64)
 
-\'\'\' create output.
+''' create output.
     note that qpweight and bandshift are optional parameters
     if qpweight is not provided it will be set to a default of Z=1 for all points
-\'\'\'
+    overwrite: None asks if the file exists; True / False decide without asking
+'''
 scatobj.defineScatteringRates(gamma)
 # scatobj.defineScatteringRates(gamma, qpweight=qpweight, bandshift=bandshift)
-scatobj.createOutput('scattering_file.hdf5')'''
+scatobj.createOutput('scattering_file.hdf5', overwrite=None)
+"""
+
+  if os.path.exists('lscat_template') and not args.force:
+    sys.exit('lscat: lscat_template already exists in this directory. '
+             'Use --force to overwrite it.')
+
   with open('lscat_template','w') as scat:
     scat.write(template)
     scat.flush()

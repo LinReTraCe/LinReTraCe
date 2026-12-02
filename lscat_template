@@ -1,9 +1,11 @@
 #! /usr/bin/env python3
 
 from __future__ import print_function, division, absolute_import
+import sys
 import numpy as np
 
-''' insert the linretrace path here to get access to the FullScattering class '''
+''' insert the linretrace path here to get access to the FullScattering class
+    (not needed if LinReTraCe is installed or on PYTHONPATH) '''
 sys.path.insert(0,'/home/user/linretrace')
 from  scattering.fullscattering import FullScattering
 
@@ -29,6 +31,13 @@ scatobj.defineTemperatures(tmin = 10, \
                            tmax = 300, \
                            nt   = nt, \
                            tlog = True)
+
+''' or an explicit temperature list, e.g. the temperatures of an external
+    self-energy calculation: finite, positive, strictly increasing [K].
+    The first axis of the scattering array follows this order.
+'''
+# temps = scatobj.defineTemperatureList([10., 20., 50., 100., 200., 300.])
+# nt    = len(temps)
 
 ''' or chemical potential grid:
     temp:  temperature [K]
@@ -58,7 +67,8 @@ bandshift = np.zeros_like(gamma, dtype=np.float64)
 ''' create output.
     note that qpweight and bandshift are optional parameters
     if qpweight is not provided it will be set to a default of Z=1 for all points
+    overwrite: None asks if the file exists; True / False decide without asking
 '''
 scatobj.defineScatteringRates(gamma)
 # scatobj.defineScatteringRates(gamma, qpweight=qpweight, bandshift=bandshift)
-scatobj.createOutput('scattering_file.hdf5')
+scatobj.createOutput('scattering_file.hdf5', overwrite=None)
