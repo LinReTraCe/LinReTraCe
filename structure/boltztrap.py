@@ -62,7 +62,6 @@ with contextlib.redirect_stdout(_btp2_import_notes), contextlib.redirect_stderr(
 if _btp2_import_notes.getvalue().strip():
   logger.debug('BoltzTrap2 import notice: {}'.format(_btp2_import_notes.getvalue().strip()))
 
-import ase.spacegroup
 
 from structure.auxiliary import progressBar
 from structure.wien2k    import Wien2kCalculation
@@ -275,34 +274,15 @@ class BoltztrapInterpolation(object):
     else:
       self.mesh = None
 
-    '''
-      we require the spacegroup operations
-      if the DFT Calculation does not provide them, we have to ask for space group
-      from which they can be generated via the ase module
-
-      the interactive interface is there as a fail safe.
-    '''
-
+    ''' the symmetry operations of an irreducible VASP mesh come from the
+        structure itself (spglib, see DftCalculation._extractASEinformation).
+        They were formerly rebuilt here from an interactively confirmed
+        space-group number, which gives standard-setting operations that are
+        wrong for e.g. primitive rhombohedral or rotated cells (KI-19) and
+        blocked unattended runs. '''
     if isinstance(self.dftcalc, VaspCalculation) and self.dftcalc.irreducible:
-      logger.info('\n\nASE detected spacegroup number: {}'.format(self.dftcalc.spacegroup))
-      logger.info('If this is correct, skip by pressing enter.')
-      logger.info('Otherwise, enter the new space group in the range 1-230.')
-      inputmethod = input if sys.version_info >= (3, 0) else raw_input
-      spacegroup = inputmethod('Spacegroup [1-230]: ')
-      try:
-        if len(spacegroup.strip()) == 0:
-          sg = self.dftcalc.spacegroup
-        else:
-          sg = int(spacegroup)
-      except Exception as e:
-        raise IOError('Input invalid.')
-      asespacegroup = ase.spacegroup.Spacegroup(sg)
-      self.dftcalc.symop = asespacegroup.get_rotations()
-      logger.info('  Spacegroup: {}'.format(sg))
-      self.dftcalc.invsymop = np.linalg.inv(self.dftcalc.symop)
-      self.dftcalc.nsym = self.dftcalc.symop.shape[0]
-      self.dftcalc._computePrimitiveSymmetries()
-      logger.info('  Number of symmetry operations: {}'.format(self.dftcalc.nsym))
+      logger.info('  Space group {}: {} symmetry operations'.format(self.dftcalc.spacegroup,
+                                                                   self.dftcalc.nsym))
 
     for ispin in range(self.dftcalc.spins):
       ''' provide the boltztrap module with the data for spin: ispin

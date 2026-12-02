@@ -41,11 +41,12 @@ class VaspCalculation(DftCalculation):
     self._checkFiles()
     logger.info("Files sucessfully loaded.")
     self._extractASEinformation()
-    ''' we only extract symmetries via ASE '''
+    ''' symmetries from the structure (spglib, see DftCalculation) '''
     self.nsym = self.nsym_ase
     self.symop = self.symop_ase
     self.invsymop = self.invsymop_ase
-    self._computePrimitiveSymmetries()
+    if not self.symop_primitive: # fallback only: conventional-cell operations
+      self._computePrimitiveSymmetries()
 
   def _checkFiles(self):
     if not os.path.isfile(self.fvasprun):

@@ -62,13 +62,16 @@ class DftCalculation(ElectronicStructure, ABC):
     logger.debug('  reciprocal lattice [Ang^-1] (rows) :\n{}'.format(self.kvec))
     logger.debug('  recip.T @ real / (2pi)=\n{}'.format(self.kvec.T @ self.rvec / 2. / np.pi))
 
-    ''' ase.spacegroup.get_spacegroup is deprecated from ASE 3.29 (it returns
-        operations for a standard setting regardless of the Atoms object) and
-        emits a FutureWarning.  spglib is already a dependency and reports the
-        space group of the cell as given.  Note this only removes the warning:
-        symop_ase below is still built from the space-group *number* via
-        ase.spacegroup.Spacegroup, so it remains a standard-setting object.
-        See KNOWN_ISSUES KI-18. '''
+    ''' Space group and point-group rotations from spglib, for the cell as
+        given. The rotations act on fractional coordinates of this cell
+        (x' = R x); every consumer applies them to fractional k-points as
+        k' = R^T k, which is the correct action for a lattice rotation.
+        Rotations rebuilt from the space-group number
+        (ase.spacegroup.Spacegroup) refer to the conventional cell of the
+        standard setting instead and are wrong for e.g. primitive
+        rhombohedral or rotated cells (KNOWN_ISSUES KI-19); they remain only
+        as a fallback when spglib finds no symmetry. '''
+    rotations = None
     try:
       cell = (self.aseobject.get_cell()[:],
               self.aseobject.get_scaled_positions(),
@@ -76,8 +79,12 @@ class DftCalculation(ElectronicStructure, ABC):
       dataset = spglib.get_symmetry_dataset(cell, symprec=1e-5)
       try:
         self.spacegroup = int(dataset.number)        # spglib >= 2.5 object
+        rotations       = np.asarray(dataset.rotations)
       except AttributeError:
         self.spacegroup = int(dataset['number'])     # older dict interface
+        rotations       = np.asarray(dataset['rotations'])
+      # centred cells list every rotation once per centring translation
+      rotations = np.unique(rotations, axis=0)
       logger.info('  Space group: {}'.format(self.spacegroup))
     except:
       logger.critical('\n\nCould not determine spacegroup via ASE.\nPlease provide it:')
@@ -88,11 +95,18 @@ class DftCalculation(ElectronicStructure, ABC):
         self.spacegroup = int(spacegroup)
       except Exception as e:
         raise IOError('Input invalid.')
-    self.symop_ase    = ase.spacegroup.Spacegroup(self.spacegroup).get_rotations()
+    if rotations is None:
+      logger.warning('  Symmetry operations rebuilt from the space-group number: '
+                     'valid only for cells in the standard setting (KI-19).')
+      rotations = ase.spacegroup.Spacegroup(self.spacegroup).get_rotations()
+      self.symop_primitive = False # conventional, needs _computePrimitiveSymmetries
+    else:
+      self.symop_primitive = True  # already in the basis of this cell
+    self.symop_ase    = rotations.astype(np.float64)
     self.invsymop_ase = np.linalg.inv(self.symop_ase)
     self.nsym_ase  = self.symop_ase.shape[0]
-    logger.info('  ASE Symmetry operations: {}'.format(self.nsym_ase))
-    logger.debug('  ASE Symmetry matrices:\n{}'.format(self.symop_ase))
+    logger.info('  Symmetry operations (spglib): {}'.format(self.nsym_ase))
+    logger.debug('  Symmetry matrices:\n{}'.format(self.symop_ase))
 
     self._detectOrthogonality()
     logger.info('  Orthogonal crystal structure: {}'.format(str(self.ortho)))

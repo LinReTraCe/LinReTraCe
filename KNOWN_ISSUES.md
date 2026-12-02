@@ -20,7 +20,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-12-02 (patch epw-05).
+Last updated: 2026-12-02 (patch epw-06).
 
 ---
 
@@ -819,22 +819,7 @@ oldest declared and the newest allowed set, and declares only what that covers.
 
 ### KI-19 — Symmetry operations from the space-group number are in the standard setting
 
-| | |
-|---|---|
-| Severity | medium (wrong results possible for non-standard settings) |
-| Confidence | reading of the code and of the ASE deprecation notice |
-| Location | `structure/dft.py` (`symop_ase`), consumed by `structure/vasp.py` and the VASP branch of `structure/boltztrap.py` |
-
-Since patch bt-03 the space-group *number* comes from spglib (replacing the
-deprecated `ase.spacegroup.get_spacegroup`), but the operations are still built
-as `ase.spacegroup.Spacegroup(number).get_rotations()`: those of the standard
-setting, not of the cell as given. The VASP reader adopts them as `symop`,
-which then drives the star expansion and the symmetrisation of the optical
-elements. For a cell in a non-standard setting (permuted or rotated axes,
-another origin choice) the operations can be wrong for the actual lattice.
-Wien2k is unaffected: it reads its operations from `case.struct` and only
-compares the count. Fix: take the rotations from
-`spglib.get_symmetry_dataset(cell).rotations`, which refer to the given cell.
+Resolved by patch epw-06, see KI-R32.
 
 ---
 
@@ -1698,6 +1683,51 @@ parent mesh, `--interp 3`:
 
 The estimate is conservative by 1.2–2×. On a-As the error near μ is of the
 order of the band overlap, and finer output meshes (`--mesh`) cannot repair it.
+
+---
+
+### KI-R32 — VASP symmetry operations were wrong for rhombohedral and rotated cells (was KI-19)
+
+*Closed by patch epw-06.* Severity **high**: wrong results, no warning.
+
+For VASP calculations the rotations were rebuilt from the space-group number,
+`ase.spacegroup.Spacegroup(number).get_rotations()`, which refers to the
+conventional cell of the standard setting, and then passed through
+`_computePrimitiveSymmetries` (`kvec · S · kvec⁻¹`). That conversion is
+correct only when the conventional fractional basis coincides with the
+Cartesian axes. Fraction of the operations that are lattice symmetries
+afterwards:
+
+| cell | previous route | spglib |
+|---|---|---|
+| cubic, hexagonal, tetragonal, orthorhombic, monoclinic in standard orientation (primitive fcc / bcc / bct included) | all | all |
+| primitive rhombohedral (Bi, As, Sb, Bi₂Se₃) | 2 of 12 | 12 of 12 |
+| cell rotated away from the standard axes | 12 of 48 (fcc) | 48 of 48 |
+
+Consumers: the VASP reader (`symop`) and the VASP branch of
+`BoltztrapInterpolation`, which also asked interactively for the space group
+and rebuilt the operations from it (blocking unattended runs). With an
+irreducible VASP mesh and `ldft --interp`, the star expansion of `--mesh` and
+the star average of the optical elements used non-symmetries: the
+Brillouin-zone sum of the band-diagonal optical elements was off by a factor
+of 4.1 (rhombohedral Bi) and 2.2 (rotated fcc) against the full mesh. Wien2k
+was not affected: it reads its operations from `case.struct` and compares only
+the count.
+
+Fix: `DftCalculation._extractASEinformation` takes the rotations from
+`spglib.get_symmetry_dataset(cell).rotations` (duplicates from centring
+translations removed). They act on fractional coordinates of the cell as given,
+and every consumer applies them to k as k' = Sᵀk, which is the correct action
+of a lattice rotation, so no conversion is applied (`symop_primitive`). The
+space-group-number route remains only as a fallback, with a warning, when
+spglib finds no symmetry. The interactive prompt in `boltztrap.py` is gone.
+
+`testsuite/tests/test_dft_symmetry.py` checks ten cells (several lattice types,
+polar wurtzite, rotated and primitive cells): operations are lattice
+symmetries, form a group and leave a crystal-specific function of k invariant
+(1e-16); end to end with BoltzTraP2, the irreducible-mesh sum equals the
+full-mesh sum to 1e-15. Wien2k `ldft --interp` output (SrVO3, a-As) is bitwise
+unchanged.
 
 ---
 
