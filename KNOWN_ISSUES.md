@@ -20,7 +20,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-12-02 (patch epw-07).
+Last updated: 2026-12-02 (patch epw-08).
 
 ---
 
@@ -1755,6 +1755,10 @@ one test using `np.trapezoid` (NumPy ≥ 2.0 only); it now falls back to
 `np.trapz`. A new `test_plot_smoke.py` covers the matplotlib-based plotting,
 which no test touched before (`lprint` needs kernel output and is still not
 covered); it found KI-R34.
+
+`test_openmp` measures thread scaling, which depends on the machine and its
+load. A shortfall there is reported as `WARN` by the runner and does not fail
+the suite (an advisory test).
 
 ### KI-R34 — `ltb run -p` crashed when plotting the density of states
 

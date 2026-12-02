@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run every Python test in testsuite/tests with the active interpreter.
-# Exit status 0 only if all tests pass.
+# Exit status 0 only if all tests pass. Advisory tests (ADVISORY below) report
+# WARN instead of FAIL and do not change the exit status: test_openmp measures
+# BLAS thread scaling, which depends on the machine and its load, not on the
+# correctness of LinReTraCe.
 #
 # Usage (from anywhere):
 #   testsuite/run_python_tests.sh            # all tests
@@ -31,7 +34,10 @@ except Exception:
     print('  {:11s} not installed (optional)'.format('BoltzTraP2'))
 EOF
 
+ADVISORY=(test_openmp)
+
 failed=()
+warned=()
 log="$(mktemp)"
 for test in testsuite/tests/test_*.py; do
   name="$(basename "$test" .py)"
@@ -43,6 +49,10 @@ for test in testsuite/tests/test_*.py; do
   start=$SECONDS
   if "$PY" "$test" >"$log" 2>&1 </dev/null; then
     printf '  PASS  %-30s %4ds\n' "$name" $((SECONDS-start))
+  elif [[ " ${ADVISORY[*]} " == *" $name "* ]]; then
+    printf '  WARN  %-30s %4ds  (advisory, does not fail the suite)\n' "$name" $((SECONDS-start))
+    sed 's/^/        | /' "$log" | grep -v '^        | *$' | tail -40
+    warned+=("$name")
   else
     printf '  FAIL  %-30s %4ds\n' "$name" $((SECONDS-start))
     sed 's/^/        | /' "$log" | tail -15
@@ -51,8 +61,10 @@ for test in testsuite/tests/test_*.py; do
 done
 rm -f "$log"
 
+note=""
+[ "${#warned[@]}" -gt 0 ] && note=" (${#warned[@]} warning(s): ${warned[*]})"
 if [ "${#failed[@]}" -gt 0 ]; then
-  echo "${#failed[@]} test file(s) failed: ${failed[*]}"
+  echo "${#failed[@]} test file(s) failed: ${failed[*]}${note}"
   exit 1
 fi
-echo "All test files passed."
+echo "All test files passed${note}."
