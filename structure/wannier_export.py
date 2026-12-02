@@ -82,17 +82,16 @@ its *last* line, so all nproj² lines in a block must carry the same R.
     kpoints       : float(line[:14]), float(line[14:28]), float(line[28:42])
     projections   : float(line[:10]), float(line[10:21]), float(line[21:32])
 
-``recip_lattice`` is stored WITHOUT the 2π factor (Wannier90 crystallographic
-convention b_i / 2π in Å⁻¹); ``_readNnkp`` then divides by ``lengthscale``
-(= 1.0 for Ang).  ``tb.kvec`` contains the factor 2π, so we write
-``tb.kvec / (2π * lengthscale)``.
+``real_lattice`` and ``recip_lattice`` are written as Wannier90 writes them:
+in Å and Å⁻¹, the reciprocal vectors including the factor 2π
+(b_i · a_j = 2π δ_ij), independent of ``length_unit``.  ``tb.kvec`` already
+contains the 2π, so it is written as is.
 """
 
 from __future__ import annotations
 
 import datetime
 import logging
-import math
 from pathlib import Path
 
 import numpy as np
@@ -226,17 +225,14 @@ def _write_nnkp(tb, path: Path) -> None:
 
     reciprocal lattice convention
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    Wannier90 stores b_i / 2π in Å⁻¹ (i.e. without the 2π factor).
-    ``_readNnkp`` then does ``self.kvec /= self.lengthscale`` (= 1.0 for Ang)
-    so the in-memory ``kvec`` equals the file value in Å⁻¹.
-    ``computeHamiltonian`` uses ``kvec`` only via ``prefactor_r``:
-    ``prefactor_r = rvec.T @ rpoints`` (real-space prefactors in Å),
-    and ``rdotk = 2π * kpoints @ rpoints``.  The reciprocal lattice is used
-    only to derive ``vol`` and ``ortho`` in ``_readNnkp``, where the missing
-    2π does not matter.  Therefore we write ``tb.kvec / (2π)``.
+    Wannier90 writes recip_lattice in Å⁻¹ including the factor 2π
+    (b_i · a_j = 2π δ_ij); ``_readNnkp`` stores it unchanged as ``kvec``,
+    which ends up in ``.unitcell/kvec`` (used by ``inspect-mesh`` and the
+    ``linspect`` Brillouin-zone plot).  ``tb.kvec`` follows the same
+    convention, so it is written as is.
     """
     rvec      = tb.rvec          # (3,3) Å, rows = vectors
-    kvec_file = tb.kvec / (2.0 * math.pi)   # store without 2π
+    kvec_file = tb.kvec          # Å⁻¹, 2π included (Wannier90 convention)
     nband     = tb.energyBandMax
     kpoints   = _reducible_kpoints(tb)
     nkp       = len(kpoints)

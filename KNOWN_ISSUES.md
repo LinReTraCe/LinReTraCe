@@ -20,7 +20,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-12-02 (patch epw-01).
+Last updated: 2026-12-02 (patch epw-02).
 
 ---
 
@@ -1423,6 +1423,42 @@ visible.
   keeps the prompt, `True`/`False` decide without asking.
 - The Boltzmann constant now comes from `structure.units.kB_eV` instead of
   two local literals (same value; cf. KI-05).
+
+---
+
+### KI-R24 — `lwann` rescaled Angstrom data when `.wout` reported Bohr
+
+*Closed by patch epw-02.* Severity **high** for affected runs: wrong absolute
+transport coefficients, no warning.
+
+`_readWout` took `length_unit` from `case.wout` and `_readNnkp` multiplied the
+real lattice by it (0.529 for Bohr), divided the reciprocal lattice by it, and
+then multiplied the volume, already computed from the rescaled lattice, by its
+cube a second time. But Wannier90 writes `case.nnkp` in Angstrom and inverse
+Angstrom whatever `length_unit` is (`kmesh_write` applies no conversion;
+`length_unit` only affects `.wout`), and `case_hr.dat` holds no lengths.
+
+Measured on a three-orbital model, `.wout` in Bohr against Ang: volume ×0.0220
+(= 0.529^6), `momentsDiagonal` ×0.280 (= 0.529^2), hence conductivities
+×12.75 (= 0.529^-4). Energies were unaffected, so nothing looked wrong until
+absolute values were compared. Runs with the default `length_unit = Ang` were
+never affected.
+
+Fix: no lengths are rescaled. `_readWout` still reads the unit, for the log
+only. `testsuite/tests/test_lwann_units.py` checks that the Ang and Bohr
+variants give bitwise identical output and that `lwann` agrees with `ltb` on
+the same model (volume, reciprocal lattice, energies, band-diagonal moments).
+
+### KI-R25 — `wannier_export` wrote `recip_lattice` without 2π
+
+*Closed by patch epw-02.* Severity low. The exporter wrote `tb.kvec / 2π`, on
+the stated assumption that Wannier90 stores b/2π. Wannier90 stores b with the
+2π (b_i · a_j = 2π δ_ij). Files exported from `ltb` models therefore carried a
+`.unitcell/kvec` 2π too small after `lwann`. That scaled the absolute "RMS dE
+per fractional step" printed by `inspect-mesh` and the `linspect`
+Brillouin-zone plot; the mesh-ratio suggestions, built from ratios, were
+unaffected. The exporter now writes `tb.kvec` unchanged, and
+`test_wannier_export.py` checks b_i · a_j = 2π δ_ij.
 
 ---
 

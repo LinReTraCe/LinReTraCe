@@ -70,7 +70,8 @@ class Wannier90Calculation(DftCalculation):
     try:
       self._readWout()
     except:
-      logger.error('An error occured while reading case.wout*, defaulting to Angstrom')
+      # informational only: case.nnkp is in Angstrom whatever case.wout says
+      logger.warning('Could not read the length unit from case.wout* (not needed for units).')
       self.lengthscale = 1.0
     self._readWin()
     self._readNnkp()
@@ -912,7 +913,10 @@ class Wannier90Calculation(DftCalculation):
 
   def _readWout(self):
     '''
-      get length scale
+      get the length unit Wannier90 used for case.wout* (keyword length_unit).
+      Informational only: length_unit affects the .wout output alone, while
+      case.nnkp is always written in Angstrom (see _readNnkp), so no length
+      read by lwann is rescaled with it.
     '''
 
     self.lengthscale = []
@@ -923,10 +927,10 @@ class Wannier90Calculation(DftCalculation):
         for line in wout:
           if 'Length Unit' in line:
             if 'Ang' in line:
-              logger.info("   Length scale: Ang")
+              logger.info("   Length unit of .wout: Ang")
               self.lengthscale.append(1.0)
             else:
-              logger.info("   Length scale: Bohr")
+              logger.info("   Length unit of .wout: Bohr (case.nnkp is in Ang regardless)")
               self.lengthscale.append(bohr2angstrom)
             break
         else:
@@ -983,8 +987,9 @@ class Wannier90Calculation(DftCalculation):
         self.rvec.append([rx,ry,rz])
       if not nnkp.readline().startswith('end real_lattice'):
         raise IOError('Wannier90 {} is not at the end of real_lattice after reading'.format(str(self.fnnkp)))
+    # Wannier90 writes real_lattice in Angstrom and recip_lattice in 1/Angstrom
+    # (2pi included) independent of length_unit, so no rescaling here
     self.rvec = np.array(self.rvec, dtype=np.float64)
-    self.rvec *= self.lengthscale
     logger.debug('   real_lattice (rows): \n{}'.format(self.rvec))
 
     ''' if a_1 + a_2 + a_3 is a scaled vector of the maximal entries -> ortho '''
@@ -996,7 +1001,6 @@ class Wannier90Calculation(DftCalculation):
 
     # V = (axb . c)
     self.vol = np.abs(np.dot(np.cross(self.rvec[0,:], self.rvec[1,:]),self.rvec[2,:]))
-    self.vol *= self.lengthscale**3
     logger.info('   Deduced volume: {}'.format(self.vol))
 
 
@@ -1011,7 +1015,6 @@ class Wannier90Calculation(DftCalculation):
       if not nnkp.readline().startswith('end recip_lattice'):
         raise IOError('Wannier90 {} is not at the end of recip_lattice after reading'.format(str(self.fnnkp)))
     self.kvec = np.array(self.kvec, dtype=np.float64)
-    self.kvec /= self.lengthscale
     logger.debug('   recip_lattice (rows): \n{}'.format(self.kvec))
 
     with open(str(self.fnnkp),'r') as nnkp:

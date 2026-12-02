@@ -11,7 +11,7 @@ and verifies:
 1. All three files exist and are non-empty.
 2. ``.wout``:  Length Unit = Ang detected.
 3. ``.nnkp``:  real_lattice matches ``tb.rvec``.
-4. ``.nnkp``:  recip_lattice × 2π matches ``tb.kvec``.
+4. ``.nnkp``:  recip_lattice matches ``tb.kvec`` (2π included, as Wannier90).
 5. ``.nnkp``:  k-mesh count and point set match ``tb.kpoints``.
 6. ``.nnkp``:  nproj == ``tb.energyBandMax``.
 7. ``_hr.dat``: nwann, nrp, all mult == 1.
@@ -225,12 +225,12 @@ def run_tests():
         print(OK, ".nnkp: real_lattice matches tb.rvec")
 
         # ── 4. .nnkp: recip_lattice ───────────────────────────────────────
-        # _readNnkp does kvec /= lengthscale (=1), so kvec_in_memory = file value.
-        # File stores b/(2π); tb.kvec includes 2π.
-        # Check: kvec_from_file × 2π ≈ tb.kvec
-        assert np.allclose(kvec * 2 * math.pi, tb.kvec, atol=1e-5), \
-            f"recip_lattice mismatch (×2π):\n{kvec*2*math.pi}\nvs tb.kvec:\n{tb.kvec}"
-        print(OK, ".nnkp: recip_lattice × 2π matches tb.kvec")
+        # Wannier90 convention: 1/Angstrom, 2pi included, as in tb.kvec.
+        assert np.allclose(kvec, tb.kvec, atol=1e-5), \
+            f"recip_lattice mismatch:\n{kvec}\nvs tb.kvec:\n{tb.kvec}"
+        assert np.allclose(kvec @ tb.rvec.T, 2 * math.pi * np.eye(3), atol=1e-5), \
+            "recip_lattice violates b_i . a_j = 2 pi delta_ij"
+        print(OK, ".nnkp: recip_lattice matches tb.kvec (2π included)")
 
         # ── 5. .nnkp: k-mesh ─────────────────────────────────────────────
         assert nkp == NKX * NKY * NKZ, \
