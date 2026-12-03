@@ -56,6 +56,7 @@ Optional arguments
     --nocorrection          Skip the Peierls correction term.
     --intraonly             Discard inter-band elements before writing.
     --bfield-intraonly      Keep inter-band optical, drop inter-band B-field elements.
+    --no-bfield             Compute no B-field elements (zero-field transport only).
     --wout-centres          Peierls correction with the final Wannier centres of case.wout.
     --kblock N              k-points per pass when building H(k).
     --max-memory GB         Budget for transient per-block arrays.
@@ -201,6 +202,10 @@ Positional arguments
                         help="Keep the full (inter-band) optical elements but only the "
                              "band-diagonal magnetic-field elements, the dominant memory "
                              "term. Use the same setting as for the coarse mesh.")
+    parser.add_argument("--no-bfield", action="store_true",
+                        help="Compute no magnetic-field elements (conductivity, Seebeck "
+                             "and thermal conductivity only). Use the same setting as for "
+                             "the coarse mesh.")
     parser.add_argument("--wout-centres", action="store_true",
                         help="Generalised Peierls correction with the final Wannier "
                              "centres of case.wout instead of the projection centres. "
@@ -248,6 +253,8 @@ def validate_inputs(args: argparse.Namespace) -> None:
         raise ValueError("max-memory must be positive.")
     if args.charge is not None and args.charge < 0:
         raise ValueError("charge must be non-negative.")
+    if args.no_bfield and args.bfield_intraonly:
+        raise ValueError("--no-bfield and --bfield-intraonly are mutually exclusive.")
     if args.T_min < 0:
         raise ValueError("Temperature must be non-negative")
     if args.T_min == 0.0:
@@ -301,6 +308,7 @@ def main(argv: list[str] | None = None) -> int:
         peierlscorrection = not args.nocorrection,
         intraonly         = args.intraonly,
         bfield_intraonly  = args.bfield_intraonly,
+        nobfield          = args.no_bfield,
         woutcentres       = args.wout_centres,
         dims              = source_dims,
         kblock            = args.kblock,

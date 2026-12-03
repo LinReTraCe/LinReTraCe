@@ -1,7 +1,8 @@
 """
 tests/test_lwann_bfield.py
 ==========================
-``lwann --bfield-intraonly``, ``--intraonly`` and ``--wout-centres``.
+``lwann --bfield-intraonly``, ``--intraonly``, ``--no-bfield`` and
+``--wout-centres``.
 
 Correctness, on the three-orbital non-orthogonal model of
 ``test_lwann_units.py``:
@@ -12,17 +13,25 @@ Correctness, on the three-orbital non-orthogonal model of
    the per-k-point inter-band B-field elements.
 2. ``--intraonly`` keeps band-diagonal optical and B-field elements, equal to
    the default run, and drops all per-k-point arrays.
-3. The symmetrising branch of ``computeHamiltonian`` (refined / irreducible
+3. ``--no-bfield`` (alone and with ``--intraonly``) keeps all optical
+   elements bitwise and writes no B-field datasets. If the kernel has been
+   built (``bin/linretrace``), its zero-field output is bitwise identical
+   for the default and the ``--no-bfield`` file, and ``BFieldMode = T`` is
+   refused for the latter.
+4. The symmetrising branch of ``computeHamiltonian`` (refined / irreducible
    meshes), driven through the refinement generator, gives the same
-   band-diagonal B-field elements with and without ``bfield_intraonly``.
-4. ``--wout-centres`` takes the Peierls positions from ``.wout``: inter-band
+   band-diagonal B-field elements with and without ``bfield_intraonly``,
+   and the same optical elements without any B-field data under
+   ``nobfield``.
+5. ``--wout-centres`` takes the Peierls positions from ``.wout``: inter-band
    elements equal those of a run whose ``.nnkp`` carries the same positions
    as projection centres; band-diagonal elements are unchanged; without the
    flag, or without centres in ``.wout``, the projection centres are used.
 
 Memory, on a random 16-orbital model on a 16^3 mesh: peak resident memory
-and wall time of the three modes; ``--bfield-intraonly`` must need less than
-half the memory of the default run.
+and wall time of the modes; ``--bfield-intraonly`` must need less than half
+the memory of the default run, ``--no-bfield`` less than
+``--bfield-intraonly``.
 
 Run from the linretrace package root::
 
@@ -91,7 +100,8 @@ def lwann(folder, out, extra=(), charge=CHARGE):
 def read(path):
     with h5py.File(path, 'r') as h5:
         nkp = int(h5['.kmesh/nkp'][()])
-        data = {key: h5[key][()] for key in ('energies', 'momentsDiagonal', 'momentsDiagonalBfield')}
+        data = {key: (h5[key][()] if key in h5 else None)
+                for key in ('energies', 'momentsDiagonal', 'momentsDiagonalBfield')}
         data['moments'] = (np.array([h5['kPoint/{:010}/moments'.format(ik)][()]
                                      for ik in range(1, nkp + 1)])
                            if 'kPoint/0000000001/moments' in h5 else None)
@@ -156,7 +166,8 @@ def test_modes(tmp):
     folder = tmp / 'kagome'
     export(folder, MODEL, NK)
     runs = {}
-    for name, flags in (('default', []), ('bfield', ['--bfield-intraonly']), ('intra', ['--intraonly'])):
+    for name, flags in (('default', []), ('bfield', ['--bfield-intraonly']), ('intra', ['--intraonly']),
+                        ('nob', ['--no-bfield']), ('nobintra', ['--no-bfield', '--intraonly'])):
         lwann(folder, tmp / (name + '.hdf5'), flags)
         runs[name] = read(tmp / (name + '.hdf5'))
     d, b, i = runs['default'], runs['bfield'], runs['intra']
@@ -172,7 +183,54 @@ def test_modes(tmp):
           same(i['momentsDiagonalBfield'], d['momentsDiagonalBfield'], rtol=1e-13),
           'intraonly: band-diagonal optical and B-field elements equal')
     check(i['moments'] is None and not i['momentsBfield'], 'intraonly: no per-k-point arrays written')
+    n, ni = runs['nob'], runs['nobintra']
+    check(same(n['energies'], d['energies']) and same(n['momentsDiagonal'], d['momentsDiagonal']) and
+          n['moments'] is not None and same(n['moments'], d['moments']),
+          'no-bfield: energies, band-diagonal and inter-band optical elements bitwise identical')
+    check(n['momentsDiagonalBfield'] is None and not n['momentsBfield'], 'no-bfield: no B-field datasets written')
+    check(same(ni['momentsDiagonal'], i['momentsDiagonal']) and ni['moments'] is None and
+          ni['momentsDiagonalBfield'] is None and not ni['momentsBfield'],
+          'no-bfield with intraonly: band-diagonal optical elements only')
+    test_kernel(tmp)
     return folder
+
+
+def test_kernel(tmp):
+    """Zero-field kernel output for the default and the --no-bfield file."""
+    exe = ROOT / 'bin' / 'linretrace'
+    if not exe.is_file():
+        print('  skip  kernel not built (bin/linretrace)')
+        return
+    config = """[General]
+EnergyFile = {e}
+OutputFile = {o}
+RunMode = temp
+BFieldMode = {b}
+[TempMode]
+[[Scattering]]
+TMinimum = 50
+TMaximum = 400
+TPoints = 4
+ScatteringCoefficients = 0.01
+QuasiParticleCoefficients = 1.0
+"""
+    def kernel(name, energy, bfield):
+        cfg = tmp / (name + '.cfg')
+        cfg.write_text(config.format(e=tmp / energy, o=tmp / (name + '.out.hdf5'), b=bfield))
+        res = subprocess.run([str(exe), str(cfg)], cwd=tmp, capture_output=True, text=True,
+                             env=dict(os.environ, OMP_NUM_THREADS='1'), stdin=subprocess.DEVNULL, timeout=600)
+        return res.stdout + res.stderr, tmp / (name + '.out.hdf5')
+    _, out_d = kernel('kd', 'default.hdf5', 'F')
+    _, out_n = kernel('kn', 'nob.hdf5', 'F')
+    with h5py.File(out_d, 'r') as a, h5py.File(out_n, 'r') as b:
+        keys = []
+        a.visit(lambda k: keys.append(k) if isinstance(a[k], h5py.Dataset) else None)
+        differ = [k for k in keys if k not in b or not np.array_equal(a[k][()], b[k][()])]
+    check(len(keys) > 0 and not differ,
+          'kernel, BFieldMode = F: {} output datasets bitwise identical for default and no-bfield file'.format(len(keys)))
+    log, out_t = kernel('kt', 'nob.hdf5', 'T')
+    check('Bfield optical elements required' in log and not out_t.exists(),
+          'kernel, BFieldMode = T: no-bfield file refused')
 
 
 def test_symmetrised(folder, tmp):
@@ -183,9 +241,9 @@ def test_symmetrised(folder, tmp):
     weights = np.full(40, 2.0 / 40)
     symop = np.eye(3)[None, :, :]          # identity only: star of one point
     out = {}
-    for flag in (False, True):
-        gen = WannGenerator(folder, charge=CHARGE, symop=symop, bfield_intraonly=flag,
-                            dims=[True, True, True])
+    for flag in (False, True, 'nob'):
+        gen = WannGenerator(folder, charge=CHARGE, symop=symop, bfield_intraonly=(flag is True),
+                            nobfield=(flag == 'nob'), dims=[True, True, True])
         path = tmp / 'sym_{}.hdf5'.format(flag)
         gen.generate(points, weights, str(path))
         out[flag] = read(path)
@@ -196,6 +254,10 @@ def test_symmetrised(folder, tmp):
           'inter-band optical elements kept and equal')
     check(out[False]['momentsBfield'] and not out[True]['momentsBfield'],
           'per-k-point momentsBfield only without bfield_intraonly')
+    n = out['nob']
+    check(same(n['momentsDiagonal'], out[False]['momentsDiagonal']) and same(n['moments'], out[False]['moments'])
+          and n['momentsDiagonalBfield'] is None and not n['momentsBfield'],
+          'nobfield: optical elements equal, no B-field datasets')
 
 
 def test_wout_centres(tmp):
@@ -262,13 +324,17 @@ def test_memory(tmp):
     export(folder, random_model(16), (2, 2, 2))
     stats = {}
     for name, flags in (('default', []), ('--bfield-intraonly', ['--bfield-intraonly']),
-                        ('--intraonly', ['--intraonly'])):
+                        ('--no-bfield', ['--no-bfield']), ('--intraonly', ['--intraonly']),
+                        ('--intraonly --no-bfield', ['--intraonly', '--no-bfield'])):
         wall, rss, _ = lwann(folder, tmp / 'mem.hdf5', ['--kmesh', '16', '16', '16'] + flags, charge=16.0)
         size = os.stat(tmp / 'mem.hdf5').st_size / 1e6
         stats[name] = (wall, rss, size)
-        print('        {:20s} peak RSS {:7.0f} MB   wall {:6.1f} s   file {:7.1f} MB'.format(name, rss, wall, size))
+        print('        {:24s} peak RSS {:7.0f} MB   wall {:6.1f} s   file {:7.1f} MB'.format(name, rss, wall, size))
     check(stats['--bfield-intraonly'][1] < 0.5 * stats['default'][1],
           '--bfield-intraonly needs less than half the memory of the default run')
+    check(stats['--no-bfield'][1] < stats['--bfield-intraonly'][1] and
+          stats['--no-bfield'][2] < stats['--bfield-intraonly'][2],
+          '--no-bfield needs less memory and disk than --bfield-intraonly')
 
 
 def main():

@@ -224,7 +224,7 @@ class ElectronicStructure(ABC):
 
   def _resolveKblock(self, kblock, memory_budget_gb, nbands, nrpoints, ndir,
                      nsym=1, fullmoments=True, debug=False, label='k-blocking',
-                     fullbfield=None, fullvelocities=True):
+                     fullbfield=None, fullvelocities=True, bfield=True):
     '''
     Choose the number of k-points evaluated per pass.
 
@@ -244,6 +244,7 @@ class ElectronicStructure(ABC):
     per band pair if *fullvelocities*, else per band), optical moments
     (8 ndir per pair if *fullmoments*, else per band) and B-field moments
     (432 per pair if *fullbfield*, else per band; defaults to *fullmoments*).
+    Without *bfield* neither curvatures nor B-field moments are stored.
     '''
     per_k_transient = (24.0 * nrpoints + 1056.0 * nbands**2) * float(nsym)
     per_k_transient *= 1.5   # einsum intermediates
@@ -252,9 +253,9 @@ class ElectronicStructure(ABC):
       fullbfield = fullmoments
     pairs = lambda full: nbands**2 if full else nbands
     per_k_output = 8.0 * nbands \
-                 + pairs(fullvelocities) * (48.0 + 96.0) \
+                 + pairs(fullvelocities) * (48.0 + (96.0 if bfield else 0.0)) \
                  + pairs(fullmoments)    * 8.0 * ndir \
-                 + pairs(fullbfield)     * 432.0
+                 + (pairs(fullbfield)    * 432.0 if bfield else 0.0)
     if debug:
       per_k_output += 176.0 * nbands**2
 

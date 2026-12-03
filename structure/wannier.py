@@ -374,7 +374,7 @@ class Wannier90Calculation(DftCalculation):
 
   def computeHamiltonian(self, peierlscorrection=True, kblock=None,
                          memory_budget_gb=None, intraonly=False,
-                         bfield_intraonly=False):
+                         bfield_intraonly=False, nobfield=False):
     ''' calculate e(r), v(r), c(r)
         we need to generate:
           self.energies[[nkp,nband]]
@@ -408,8 +408,15 @@ class Wannier90Calculation(DftCalculation):
           inter-band transport at zero field while dropping it.  Sets
           bopticfull to False, matching outputData(bfield_intraonly).
           Implied by intraonly.
+        nobfield : bool
+          Compute no B-field elements at all: the curvature Hamiltonian is
+          never built and no B-field arrays are written.  Zero-field
+          transport (conductivity, Seebeck, thermal conductivity) is
+          unaffected; Hall, Nernst and magnetoresistance need the B-field
+          elements.  Sets bopticdiag/bopticfull to False.  Combines with
+          intraonly.
 
-        Under intraonly or bfield_intraonly the stored velocities and
+        Under intraonly, bfield_intraonly or nobfield the stored velocities and
         curvatures are band-diagonal only, (nkp, nband, 3) and (nkp, nband, 6):
         the full matrices are not read by any consumer of this class.
     '''
@@ -423,7 +430,10 @@ class Wannier90Calculation(DftCalculation):
       self.bopticfull = False
     if bfield_intraonly:
       self.bopticfull = False
-    bdiag = intraonly or bfield_intraonly # B-field elements band-diagonal only
+    if nobfield:
+      self.bopticdiag = False
+      self.bopticfull = False
+    bdiag = intraonly or bfield_intraonly or nobfield # B-field elements band-diagonal only (or none)
 
     ''' r vector for hv(k) in Cartesian coordinates'''
     prefactor_r = np.einsum('id,ri->dr', self.rvec, self.rlist)
@@ -469,13 +479,16 @@ class Wannier90Calculation(DftCalculation):
                                      ndir, nsym=self.nsym,
                                      fullmoments=not intraonly,
                                      fullbfield=not bdiag, fullvelocities=False,
+                                     bfield=not nobfield,
                                      label='k-blocking (symmetrised)')
 
         if intraonly:
           loc_opticalMoments  = np.zeros((self.nkp,nb,ndir), dtype=np.float64)
         else:
           loc_opticalMoments  = np.zeros((self.nkp,nb,nb,ndir), dtype=np.float64)
-        if bdiag:
+        if nobfield:
+          loc_BopticalMoments = None
+        elif bdiag:
           loc_BopticalMoments = np.zeros((self.nkp,nb,3,3,3), dtype=np.complex128)
         else:
           loc_BopticalMoments = np.zeros((self.nkp,nb,nb,3,3,3), dtype=np.complex128)
@@ -512,12 +525,13 @@ class Wannier90Calculation(DftCalculation):
             red_hvk += - 1j * red_hk[:,:,:,None] * ri_minus_rj[None,:,:,:]
 
           ''' generate curvature hamiltonian '''
-          red_hck = self._ftHamiltonian(red_ee, hr, -prefactor_r2)
+          if not nobfield:
+            red_hck = self._ftHamiltonian(red_ee, hr, -prefactor_r2)
+            red_hck_mat = np.zeros((nk*self.nsym,nb,nb,3,3), dtype=np.complex128)
+            red_hck_mat[:,:,:, [0,1,2,0,0,1], [0,1,2,1,2,2]] = red_hck[:,:,:,:]
+            red_hck_mat[:,:,:, [1,2,2], [0,0,1]] = red_hck_mat[:,:,:,[0,0,1], [1,2,2]]
+            del red_hck
           del red_ee
-          red_hck_mat = np.zeros((nk*self.nsym,nb,nb,3,3), dtype=np.complex128)
-          red_hck_mat[:,:,:, [0,1,2,0,0,1], [0,1,2,1,2,2]] = red_hck[:,:,:,:]
-          red_hck_mat[:,:,:, [1,2,2], [0,0,1]] = red_hck_mat[:,:,:,[0,0,1], [1,2,2]]
-          del red_hck
 
           ''' diagonalize all hamiltonians of the symmetry connected k-points '''
           red_ek, red_U = np.linalg.eigh(red_hk)
@@ -539,13 +553,16 @@ class Wannier90Calculation(DftCalculation):
           vel = self._rotateToBandBasis(red_Uinv, red_hvk, red_U)
           velconj = np.conjugate(vel)
           ''' transform curvature hamiltonian into Kohn Sham basis '''
-          curmat = self._rotateToBandBasis(red_Uinv, red_hck_mat, red_U)
-          del red_hvk, red_hck_mat, red_U, red_Uinv, red_ek
+          if not nobfield:
+            curmat = self._rotateToBandBasis(red_Uinv, red_hck_mat, red_U)
+            del red_hck_mat
+          del red_hvk, red_U, red_Uinv, red_ek
 
           if intraonly:
             vel     = vel[:,diag,diag,:]
             velconj = velconj[:,diag,diag,:]
-            curmat  = curmat[:,diag,diag,:,:]
+            if not nobfield:
+              curmat  = curmat[:,diag,diag,:,:]
 
           ''' take the mean over the opt matrix (velocity squares) '''
           vk2 = velconj[...,[0,1,2,0,0,1]] * vel[...,[0,1,2,1,2,2]]
@@ -560,14 +577,16 @@ class Wannier90Calculation(DftCalculation):
 
           ''' take the mean over the optb matrix '''
           #           epsilon_cij v_a v_i c_bj -> abc
-          if bfield_intraonly and not intraonly: # band-diagonal B-field only
-            mb = self._bfieldMoment(levmatrix, velconj[:,diag,diag,:],
-                                    vel[:,diag,diag,:], curmat[:,diag,diag,:,:])
-          else:
-            mb = self._bfieldMoment(levmatrix, velconj, vel, curmat)
-          loc_BopticalMoments[k0:k1,...] = \
-              mb.reshape((nk,self.nsym) + mb.shape[1:]).mean(axis=1)
-          del mb, vel, velconj, curmat
+          if not nobfield:
+            if bfield_intraonly and not intraonly: # band-diagonal B-field only
+              mb = self._bfieldMoment(levmatrix, velconj[:,diag,diag,:],
+                                      vel[:,diag,diag,:], curmat[:,diag,diag,:,:])
+            else:
+              mb = self._bfieldMoment(levmatrix, velconj, vel, curmat)
+            loc_BopticalMoments[k0:k1,...] = \
+                mb.reshape((nk,self.nsym) + mb.shape[1:]).mean(axis=1)
+            del mb, curmat
+          del vel, velconj
 
         self.energies.append(loc_ek)
 
@@ -577,7 +596,7 @@ class Wannier90Calculation(DftCalculation):
           self.opticalDiag.append(loc_opticalMoments)
         else:
           self.opticalDiag.append(loc_opticalMoments[:,diag,diag,:])
-        if bdiag:
+        if bdiag:     # band-diagonal or None
           self.BopticalDiag.append(loc_BopticalMoments)
         else:
           self.BopticalDiag.append(loc_BopticalMoments[:,diag,diag,...])
@@ -606,11 +625,16 @@ class Wannier90Calculation(DftCalculation):
                                      ndir, nsym=1,
                                      fullmoments=not intraonly,
                                      fullbfield=not bdiag,
-                                     fullvelocities=not bdiag, debug=debug)
+                                     fullvelocities=not bdiag,
+                                     bfield=not nobfield, debug=debug)
 
         ''' output arrays (full size, unavoidable) '''
         ek_full = np.zeros((self.nkp, nb), dtype=np.float64)
-        if bdiag: # band-diagonal velocities / curvatures suffice
+        if nobfield:  # band-diagonal velocities, no curvatures / B-field
+          vk_full = np.zeros((self.nkp, nb, 3), dtype=np.complex128)
+          ck_full = None
+          mb_full = None
+        elif bdiag: # band-diagonal velocities / curvatures suffice
           vk_full = np.zeros((self.nkp, nb, 3), dtype=np.complex128)
           ck_full = np.zeros((self.nkp, nb, 6), dtype=np.complex128)
           mb_full = np.zeros((self.nkp, nb, 3, 3, 3), dtype=np.complex128)
@@ -652,7 +676,7 @@ class Wannier90Calculation(DftCalculation):
           hk  = self._ftHamiltonian(ee, hr)
           ''' FORUIERTRANSFORM hvk(j) = sum_r r_j e^{i r.k} * weight(r) * h(r) '''
           hvk = self._ftHamiltonian(ee, hr,  1j*prefactor_r)
-          hck = self._ftHamiltonian(ee, hr, -prefactor_r2)
+          hck = None if nobfield else self._ftHamiltonian(ee, hr, -prefactor_r2)
           del ee
 
           if peierlscorrection:
@@ -682,7 +706,7 @@ class Wannier90Calculation(DftCalculation):
             self.Uinvkohnsham[k0:k1] = Uinv
 
           vk = self._rotateToBandBasis(Uinv, hvk, U)
-          ck = self._rotateToBandBasis(Uinv, hck, U)
+          ck = None if nobfield else self._rotateToBandBasis(Uinv, hck, U)
           del hk, hvk, hck, U, Uinv
 
           if np.any(np.abs(ek.imag) > 1e-5):
@@ -690,7 +714,9 @@ class Wannier90Calculation(DftCalculation):
 
           ''' energies, velocities, curvatures '''
           ek_full[k0:k1] = ek.real
-          if bdiag:
+          if nobfield:
+            vk_full[k0:k1] = vk[:,diag,diag,:]
+          elif bdiag:
             vk_full[k0:k1] = vk[:,diag,diag,:]
             ck_full[k0:k1] = ck[:,diag,diag,:]
           else:
@@ -702,14 +728,17 @@ class Wannier90Calculation(DftCalculation):
 
           # transform into matrix form
           nk_blk = k1 - k0
-          curmat = np.zeros((nk_blk, nb, nb, 3, 3), dtype=np.complex128)
-          curmat[:,:,:, [0,1,2,0,0,1], [0,1,2,1,2,2]] = ck[:,:,:,:]
-          curmat[:,:,:, [1,2,2], [0,0,1]] = curmat[:,:,:, [0,0,1], [1,2,2]]
+          if nobfield:
+            curmat = None
+          else:
+            curmat = np.zeros((nk_blk, nb, nb, 3, 3), dtype=np.complex128)
+            curmat[:,:,:, [0,1,2,0,0,1], [0,1,2,1,2,2]] = ck[:,:,:,:]
+            curmat[:,:,:, [1,2,2], [0,0,1]] = curmat[:,:,:, [0,0,1], [1,2,2]]
           del ck
 
           if intraonly:
-            vkd, vkcd, curd = (vk[:,diag,diag,:], vk_conj[:,diag,diag,:],
-                               curmat[:,diag,diag,:,:])
+            vkd, vkcd = vk[:,diag,diag,:], vk_conj[:,diag,diag,:]
+            curd = None if nobfield else curmat[:,diag,diag,:,:]
             vel2 = vkcd[:,:,[0,1,2,0,0,1]] * vkd[:,:,[0,1,2,1,2,2]]
             if self.ortho:
               vel2_full[k0:k1] = vel2[:,:,:3].real
@@ -717,7 +746,8 @@ class Wannier90Calculation(DftCalculation):
               vel2_full[k0:k1,:,:6] = vel2.real
               vel2_full[k0:k1,:,6:] = vel2[:,:,3:].imag
             #           epsilon_cij v_a v_i c_bj -> abc
-            mb_full[k0:k1] = self._bfieldMoment(levmatrix, vkcd, vkd, curd)
+            if not nobfield:
+              mb_full[k0:k1] = self._bfieldMoment(levmatrix, vkcd, vkd, curd)
             del vkd, vkcd, curd
           else:
             vel2 = vk_conj[:,:,:,[0,1,2,0,0,1]] * vk[:,:,:,[0,1,2,1,2,2]]
@@ -727,7 +757,9 @@ class Wannier90Calculation(DftCalculation):
               vel2_full[k0:k1,:,:,:6] = vel2.real
               vel2_full[k0:k1,:,:,6:] = vel2[:,:,:,3:].imag
             #           epsilon_cij v_a v_i c_bj -> abc
-            if bfield_intraonly: # band-diagonal B-field only
+            if nobfield:
+              pass
+            elif bfield_intraonly: # band-diagonal B-field only
               mb_full[k0:k1] = self._bfieldMoment(levmatrix, vk_conj[:,diag,diag,:],
                                                   vk[:,diag,diag,:], curmat[:,diag,diag,:,:])
             else:
@@ -748,7 +780,7 @@ class Wannier90Calculation(DftCalculation):
           self.opticalDiag.append(vel2_full)
         else:
           self.opticalDiag.append(vel2_full[:,diag,diag,:])
-        if bdiag:     # already band-diagonal
+        if bdiag:     # already band-diagonal (or None)
           self.BopticalDiag.append(mb_full)
         else:
           self.BopticalDiag.append(mb_full[:,diag,diag,...])
@@ -890,7 +922,8 @@ class Wannier90Calculation(DftCalculation):
       temp = purennkp.split('.')  # abc.def.nnkp -> [abc,def,nnkp]
       self.case = '.'.join(temp[:-1]) # abc.def
     else:
-      raise IOError('Could not detect Wannier90 calculation')
+      raise IOError('Could not detect Wannier90 calculation: no *.nnkp file in {} '
+                    '(it defines the seed name; wannier90.x -pp <seed> writes it).'.format(self.directory))
     self.case = os.path.join(self.directory,self.case)
 
   def _defineFiles(self):
@@ -938,9 +971,9 @@ class Wannier90Calculation(DftCalculation):
       Also set the number of spins and weightsum accordingly.
     '''
     if not os.path.isfile(self.fnnkp):
-      raise IOError('Error: case_hr.dat is missing')
+      raise IOError('Error: case.nnkp is missing')
     if os.stat(str(self.fnnkp)).st_size == 0:
-      raise IOerror('Error: case_hr.dat is empty.')
+      raise IOError('Error: case.nnkp is empty.')
 
     if self.calctype == 1:
       self.weightsum = 1
@@ -960,7 +993,7 @@ class Wannier90Calculation(DftCalculation):
       if not os.path.isfile(i):
         raise IOError('Error: case_hr.dat* is missing')
       if os.stat(i).st_size == 0:
-        raise IOerror('Error: case_hr.dat* is empty.')
+        raise IOError('Error: case_hr.dat* is empty.')
 
   def _readWout(self):
     '''
@@ -998,6 +1031,7 @@ class Wannier90Calculation(DftCalculation):
       get fermi energy, if available
     '''
 
+    self.eferfound = False # fermi_energy present in case.win
     if not os.path.isfile(self.fwin):
       logger.debug("{} not available.".format(self.fwin))
       self.efer = 0.0
@@ -1012,6 +1046,7 @@ class Wannier90Calculation(DftCalculation):
           break
 
     if self.efer is not None:
+      self.eferfound = True
       logger.info("   Fermi level: {} eV".format(self.efer))
     else:
       logger.info("   Fermi level not detected. Assuming 0 eV")

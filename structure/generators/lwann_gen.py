@@ -63,6 +63,8 @@ class WannGenerator:
     bfield_intraonly : bool
         Keep the full optical elements but only the band-diagonal B-field
         elements, the dominant memory term (see computeHamiltonian).
+    nobfield : bool
+        Compute no B-field elements at all (zero-field transport only).
     woutcentres : bool
         Generalised Peierls correction with the final Wannier centres of
         case.wout instead of the projection centres.  Must match the run that
@@ -94,6 +96,7 @@ class WannGenerator:
         intraonly: bool = False,
         dims=None,
         bfield_intraonly: bool = False,
+        nobfield: bool = False,
         woutcentres: bool = False,
         kblock: "int | None" = None,
         memory_budget_gb: "float | None" = None,
@@ -106,6 +109,7 @@ class WannGenerator:
         self.peierlscorrection = bool(peierlscorrection)
         self.intraonly         = bool(intraonly)
         self.bfield_intraonly  = bool(bfield_intraonly)
+        self.nobfield          = bool(nobfield)
         self.woutcentres       = bool(woutcentres)
         self.dims              = dims
         self.kblock            = kblock
@@ -164,6 +168,7 @@ class WannGenerator:
             memory_budget_gb  = self.memory_budget_gb,
             intraonly         = self.intraonly,
             bfield_intraonly  = self.bfield_intraonly,
+            nobfield          = self.nobfield,
         )
         t_comp = time.perf_counter() - t_comp0
 

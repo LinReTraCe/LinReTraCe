@@ -75,7 +75,8 @@ def parse_args(args=None):
            "[options]' runs the adaptive k-mesh refinement. See "
            "'lwann refine --help'.")
   parser.add_argument('system', help='Folder of Wannier90 calculation')
-  parser.add_argument('-c', '--charge', type=float, help='Number of electrons in the provided bands. If not provided determine it.')
+  parser.add_argument('-c', '--charge', type=float, help='Number of electrons in the provided bands. If not provided, it is determined at the Fermi energy (--fermi-energy, else fermi_energy of case.win) and rounded to the nearest integer.')
+  parser.add_argument('--fermi-energy', type=float, metavar='EV', help='Fermi energy [eV] on the energy scale of case_hr.dat, e.g. from the DFT output. Overrides fermi_energy of case.win. Used only to determine the number of electrons, so it need not be exact. Not combinable with --charge.')
   parser.add_argument('-o', '--output', help='Outputname of hdf5 (default="lrtc-wann.hdf5")', default='lrtc-wann.hdf5')
   parser.add_argument('--soc', help='Wannier90 calculation includes spin-orbit coupling (spinor Wannier functions, one electron per band). Detected automatically from spinor_projections in case.nnkp; needed only for SCDM (auto_projections), where case.nnkp does not show it. Ignored for spin-polarized calculations.', default=False, action='store_true')
   group = parser.add_mutually_exclusive_group(required=False)
@@ -84,6 +85,7 @@ def parse_args(args=None):
   parser.add_argument('--nocorrection', help='Do not calculate the correction terms to the Peierls approximation', default=False, action='store_true')
   parser.add_argument('--intraonly', help='Only output intra elements', default=False, action='store_true')
   parser.add_argument('--bfield-intraonly', help='Keep the full (inter-band) optical elements but only the band-diagonal magnetic-field elements. The full magnetic-field array dominates memory (432 bytes per band pair and k-point) and file size; use this whenever inter-band transport at zero field is wanted without inter-band B-field quantities.', default=False, action='store_true')
+  parser.add_argument('--no-bfield', help='Compute and write no magnetic-field elements. Enough for conductivity, Seebeck and thermal conductivity, not for Hall, Nernst or magnetoresistance (run linretrace with BFieldMode = F). Saves the curvature Hamiltonian and all B-field arrays. Combines with --intraonly; not with --bfield-intraonly.', default=False, action='store_true')
   parser.add_argument('--wout-centres', help='Take the positions for the generalised Peierls correction from the final Wannier centres in case.wout instead of the projection centres in case.nnkp. Affects inter-band elements only; matters when the centres moved during the Wannierization (disentanglement, hybrid orbitals). Used automatically for SCDM (auto_projections).', default=False, action='store_true')
   parser.add_argument('--debug', help=argparse.SUPPRESS, default=False, action='store_true')
   parser.add_argument('--dmft', nargs='+', metavar='HDF5', help='One or more w2dynamics HDF5 output files. If supplied, a DMFT scattering file is written in addition to (or instead of a new) energy file. Multiple files are interpreted as runs at different temperatures and are sorted by ascending temperature automatically.')
@@ -133,6 +135,11 @@ def main():
   error = lambda string: sys.exit('lwann: {}'.format(string))
   args = parse_args()
   debug = args.debug
+  if args.no_bfield and args.bfield_intraonly:
+    error('--no-bfield and --bfield-intraonly are mutually exclusive.')
+  if args.charge is not None and args.fermi_energy is not None:
+    error('--charge and --fermi-energy are mutually exclusive: with --charge the '
+          'chemical potential follows from the charge.')
 
   ''' define logging '''
   logger = logging.getLogger()
@@ -177,6 +184,13 @@ def main():
     try:
       ham = Wannier90Calculation(args.system, args.charge, args.soc, woutcentres=args.wout_centres)
       ham.readData()
+      if args.fermi_energy is not None:
+        ham.efer = args.fermi_energy
+        logger.info('Fermi energy from --fermi-energy: {} eV'.format(ham.efer))
+      elif args.charge is None and not ham.eferfound:
+        logger.warning('No --charge, no --fermi-energy and no fermi_energy in case.win: '
+                       'the number of electrons is determined at 0 eV. Unless 0 eV lies '
+                       'at the Fermi level of case_hr.dat, pass --fermi-energy or --charge.')
       if args.kmesh:
         ham.expandKmesh(np.array(args.kmesh, dtype=int))
       elif args.wien2k:
@@ -192,8 +206,9 @@ def main():
             "Energy HDF5 '{}' not found.  "
             "Running plain lwann first to create it.".format(e_hdf5))
           ham.computeHamiltonian(peierlscorrection = not args.nocorrection,
-                                 intraonly = args.intraonly, bfield_intraonly = args.bfield_intraonly)
-          if args.charge:
+                                 intraonly = args.intraonly, bfield_intraonly = args.bfield_intraonly,
+                                 nobfield = args.no_bfield)
+          if args.charge is not None:
             ham.outputData(e_hdf5, intraonly=args.intraonly, bfield_intraonly=args.bfield_intraonly)
           else:
             ham.outputData(e_hdf5, mu=ham.efer, intraonly=args.intraonly, bfield_intraonly=args.bfield_intraonly)
@@ -230,8 +245,9 @@ def main():
             "Energy HDF5 '{}' not found. "
             "Running plain lwann first to create it.".format(e_hdf5))
           ham.computeHamiltonian(peierlscorrection = not args.nocorrection,
-                                 intraonly = args.intraonly, bfield_intraonly = args.bfield_intraonly)
-          if args.charge:
+                                 intraonly = args.intraonly, bfield_intraonly = args.bfield_intraonly,
+                                 nobfield = args.no_bfield)
+          if args.charge is not None:
             ham.outputData(e_hdf5, intraonly=args.intraonly, bfield_intraonly=args.bfield_intraonly)
           else:
             ham.outputData(e_hdf5, mu=ham.efer, intraonly=args.intraonly, bfield_intraonly=args.bfield_intraonly)
@@ -268,8 +284,9 @@ def main():
       # ── standard lwann mode (unchanged) ─────────────────────────────
       elif not args.dmft:
         ham.computeHamiltonian(peierlscorrection = not args.nocorrection,
-                               intraonly = args.intraonly, bfield_intraonly = args.bfield_intraonly)
-        if args.charge:
+                               intraonly = args.intraonly, bfield_intraonly = args.bfield_intraonly,
+                                 nobfield = args.no_bfield)
+        if args.charge is not None:
           ham.outputData(args.output, intraonly=args.intraonly, bfield_intraonly=args.bfield_intraonly)
         else:
           ham.outputData(args.output, mu=ham.efer, intraonly=args.intraonly, bfield_intraonly=args.bfield_intraonly)
