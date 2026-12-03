@@ -23,5 +23,5 @@ setup(name='linretrace',
       install_requires=['numpy>=1.26,<3','scipy>=1.11.2,<2','h5py>=3.10,<4',
                         'matplotlib>=3.7.3,<4','ase>=3.22,<4','spglib>=2.4,<3'],
       extras_require={'interpolation': ['BoltzTraP2>=26.3,<27']},
-      scripts=['laverage','lconfig','ldft','linspect','lprint','ltb','ltb-run','lscat','lwann']
+      scripts=['laverage','lconfig','ldft','linspect','lprint','ltb','ltb-run','lscat','lwann','lepw']
      )

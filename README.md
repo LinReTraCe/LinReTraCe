@@ -321,6 +321,16 @@ Optionally: Define quasi particle weights and/or band shifts.
 - Execute script to generate LRTC scattering file.
 
 Simplistic temperature dependencies (polynomial) on the other hand can be generated via the config file.
+
+**EPW** electron self-energies are converted with `lepw`. The k-points of the energy file are passed to EPW as `filkf` list, so that EPW evaluates the self-energy on exactly these points:
+
+`lepw kpoints energy.hdf5 -o kfine.dat`
+
+After the EPW run (`elecselfen = .true.`, `filkf = 'kfine.dat'`, `iverbosity = 1`; same Wannier Hamiltonian as the energy file):
+
+`lepw convert energy.hdf5 --linewidth 'linewidth.elself.*K' --epw-out epw.out -o scattering.hdf5`
+
+Γ is |Im Σ| (a half-width), converted from meV to eV. The EPW energies are checked against the energy file (`--etol`, default 1 meV) and the k-point coordinates in the EPW output against those of the energy file. States outside the Fermi window `fsthick` get the largest Γ of that temperature (`--filler-scale` to vary it), and Γ is bounded below by `--floor`. `--z` takes the quasi-particle weight of states inside the window from the EPW output (Z = 1 otherwise); values above 1 stop the conversion unless `--z-clip` is given.
 ### Config File
 LinReTraCe itself is configured via a free format configuration file. `lconfig` provides a minimal starting point through interactive questioning. Its main purpose is to define which quantities should be calculated at which precision in addition to mode-specific sub configurations. The temperature mode, e.g. further supports impurity levels, impurity bands, and homogeneous doping. For a full description see `documentation/configspec`.
 ### LinReTraCe
