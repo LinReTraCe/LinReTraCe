@@ -710,7 +710,9 @@ program main
       do is=1,edisp%ispin
         sct%gam(:,:,is) = sct%gamtext(iStep,is)
         sct%zqp(:,:,is) = sct%zqptext(iStep,is)
-        if (sct%zqp(1,1,is) > 1.d0) then ! since its a constant array
+        ! test the scalar input: zqp is distributed over k (ikstr:ikend), so
+        ! zqp(1,1,is) lies outside the local range on every rank but the first
+        if (sct%zqptext(iStep,is) > 1.d0) then
           call log_master(stdout, 'ERROR: Zqp is bigger than 1 ... truncating to 1')
           sct%zqp(:,:,is) = 1.d0
         endif
