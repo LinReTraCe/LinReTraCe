@@ -5,7 +5,7 @@ been closed, with the patch that closed them and the evidence. Kept for
 provenance: the numbers `KI-Rnn` and `PERF-Rnn` are permanent and cited in
 tests and code comments. New entries get the next free number.
 
-Last updated: 2026-12-04 (patch scat-08).
+Last updated: 2026-12-04 (patch scat-09).
 
 ---
 
@@ -1018,7 +1018,37 @@ Effect on results: the kernel's k_B changed by 1.0e-7 relative. Transport
 coefficients and μ change by about 1e-6 relative to each dataset's scale, at
 most 2e-4 in near-cancelling quantities (B-field and Boltzmann L12 at low T);
 μ by up to 8e-9 eV. The T = 0 occupation of a metal flipped by one k-point
-weight (KI-21). The other constants are KI-20.
+weight (KI-R42). The other constants are KI-20.
+
+---
+
+### KI-R42 — Occupation reported at T = 0 for a metal was one k-point weight off N (was KI-21)
+
+*Closed by patch scat-09.* Severity low (output only). At T = 0 with Fermi
+statistics on a discrete mesh the electron count is a staircase in μ; the
+demanded number N usually lies inside a step, i.e. inside the level at the
+Fermi energy. The bisection converged onto that level, and
+`.quantities/occupation` and `carrier` reported the plateau on whichever side
+the last bits of μ fell: 0.8079 or 0.7801 for N = 0.8 on the 12³ test metal.
+
+The level at the Fermi energy is now filled fractionally, as in the T → 0
+limit of the Fermi function at charge neutrality:
+f_F = (N − W_below)/W_level, with W_below the weight of the states below the
+level and W_level that of the level (states within 1e-10 eV of μ: one
+eigenvalue with its symmetry copies and degenerate partners). The new module
+`Mfermilevel` (`src_linretrace/fermilevel.F90`) finds the level after the
+T = 0 bisection and stores f_F and the tolerance in `info%fT0` / `info%tolT0`;
+the T = 0 occupation kernels use them through `fermi_T0_level`. Their defaults
+(1/2, 0) reproduce the previous Heaviside function, and they are reset at every
+step. μ itself is unchanged, so transport and all other outputs are bitwise
+identical. It applies to metals and to doped band structures; undoped gapped
+systems keep μ at mid-gap, and impurity levels at T = 0 are not treated. The
+kernel prints the level and its filling.
+
+`kernel_consistency.py` (`fermi_level_T0`): occupation = N (+ doping) to 1e-13
+for metals, a spin-polarised metal and a doped semiconductor; the printed
+filling equals (N − W_below)/W_level; with N exactly on a plateau boundary no
+level is filled. Total energy and electron/hole counts at T = 0 remain KI-22.
 
 ---
 

@@ -7,8 +7,9 @@ Single source of the Boltzmann constant.
 1. ``structure.units.kB_eV`` is the CODATA 2018 value, exact since the 2019
    SI: 1.380649e-23 J/K divided by the elementary charge 1.602176634e-19 C.
 2. The Fortran parameter ``kB`` in ``src_linretrace/params.f90`` equals it.
-3. No other file defines it: no literal 8.617... outside these two files
-   (the deprecated Fortran sources and the documentation excepted).
+3. No other file defines it: no literal value of k_B outside these two
+   files (this test, the deprecated Fortran sources and the documentation
+   excepted).
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ if str(ROOT) not in sys.path:
 from structure.units import kB_eV  # noqa: E402
 
 FAILED = []
-DEFINITIONS = {'structure/units.py', 'src_linretrace/params.f90'}
+DEFINITIONS = {'structure/units.py', 'src_linretrace/params.f90', 'testsuite/tests/test_constants.py'}
 EXEMPT = ('src_linretrace/deprecated/', 'documentation/')
 LITERAL = re.compile(r'8\.617\d*')
 

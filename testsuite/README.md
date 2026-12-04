@@ -100,6 +100,7 @@ construction. No stored reference is needed.
 | `additive_terms_mode_equivalence` | the new terms on constant Γ and Z give identical results in polynomial, text and file mode |
 | `default_eta` | default broadening halves when the mesh doubles; fallback on custom meshes; same value serial and MPI |
 | `new_keyword_errors` | invalid or inconsistent new keywords are refused |
+| `fermi_level_T0` | T = 0, Fermi statistics: the level at the Fermi energy is filled fractionally; occupation = N (+ doping) for metals, spin-polarised and doped systems; nothing changes on a plateau boundary |
 
 Single checks: `python3 testsuite/kernel/kernel_consistency.py --binary bin/linretrace --checks kweights`.
 

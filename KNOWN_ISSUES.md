@@ -21,7 +21,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-12-04 (patch scat-08).
+Last updated: 2026-12-04 (patch scat-09).
 
 ---
 
@@ -833,24 +833,23 @@ e and ħ agree.
 
 ---
 
-### KI-21 — Occupation reported at T = 0 for a metal is one k-point weight off N
+### KI-22 — Total energy and activated carriers at T = 0 use a huge-β surrogate
 
 | | |
 |---|---|
-| Severity | low (output only; transport unaffected) |
+| Severity | low (output only at T = 0; transport unaffected) |
 | Confidence | confirmed |
-| Location | `src_linretrace/root.F90:find_mu` (T = 0 branch), `main.F90` (occupation output) |
+| Location | `src_linretrace/response.F90:calc_total_energy_fermi`, `calc_elecholes_fermi` (and the digamma variants); `main.F90` (CAVEAT 1) |
 
-At T = 0 with Fermi statistics on a discrete mesh, the charge count is a
-staircase in μ and the demanded electron number usually falls between two
-plateaus. The bisection converges onto an eigenvalue, and
-`.quantities/occupation` (and `carrier`) report the plateau on whichever side
-the last bits of μ fall: 0.8079 or 0.7801 for N = 0.8 on the 12³ test metal.
-A change of k_B by 1e-7 (KI-R41), which does not enter the T = 0 step, flipped
-it through a 1e-9 eV change of the μ passed in from the previous temperature.
-The transport coefficients agree to 1e-12. Fix: report N (or the mean of the
-two plateaus) at T = 0, or document the occupation at T = 0 as the plateau
-value.
+At T = 0 these routines evaluate the Fermi function with β = 1e50 instead of
+the step function, which the chemical-potential search has used since its T = 0
+migration. The surrogate saturates to 0 or 1 away from μ but gives 1/2 at
+ε = μ exactly, and 0 or 1 for copies of the Fermi level that differ from μ by
+rounding. Since KI-R42 the occupation at T = 0 fills the level at the Fermi
+energy with f_F (`info%fT0`, states within `info%tolT0` of μ); total energy and
+electron/hole counts still see the level as empty or full, depending on the
+side of μ its eigenvalues fall. Fix: T = 0 branches that use
+`fermi_T0_level` with `info%fT0` and `info%tolT0`, as `occ_fermi_T0_*` do.
 
 ---
 

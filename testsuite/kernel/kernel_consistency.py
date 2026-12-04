@@ -23,6 +23,9 @@ by construction.
                      additive energy-dependent scattering terms (EnergyCoefficients,
                      FermiLiquid, ScatteringDOS); see testsuite/README.md
 
+  fermi_level_T0     T = 0 with Fermi statistics: the level at the Fermi energy is filled
+                     fractionally, the occupation equals N (plus doping)
+
 Checks for features in development can be listed in PENDING; they are
 reported as SKIP.
 
@@ -426,6 +429,54 @@ def check_new_keyword_errors(a, work):
         report(f'new_keyword_errors/{name}', msg in log and not made, f'stops with "{msg}"')
 
 
+
+def check_fermi_level_T0(a, work):
+    """T = 0, Fermi statistics: the level at mu is filled fractionally, occupation = N."""
+    import re
+    poly = kc._poly(0, 10, 2, '1e-3', '1.0')
+    cases = [
+        ('metal', kc._general('{W}/metal.hdf5', 'temp') + kc._temp(poly), 0.0),
+        ('metal24', kc._general('{W}/metal24.hdf5', 'temp') + kc._temp(poly), 0.0),
+        ('metal_spin', kc._general('{W}/metal_spin.hdf5', 'temp') + kc._temp(poly), 0.0),
+        ('metal_doped', kc._general('{W}/metal.hdf5', 'temp')
+         + kc._temp(poly, head='Doping = 0.01\nNominalDoping = T\n'), 0.01),
+        ('semi_doped', kc._general('{W}/semi.hdf5', 'temp')
+         + kc._temp(poly, head='Doping = 0.003\nNominalDoping = T\n'), 0.003),
+    ]
+    for name, cfg, doping in cases:
+        out = run(a.binary, cfg, work, f'fermilevel/{name}')
+        with h5py.File(out, 'r') as f:
+            T, occ = f['.quantities/tempAxis'][()], f['.quantities/occupation'][()]
+            charge = float(f['.structure/charge'][()])
+        i0 = int(np.argmin(T))
+        dev = abs(occ[i0] - (charge + doping))
+        report(f'fermi_level_T0/occupation_{name}', T[i0] == 0.0 and dev < 1e-13,
+               f'|occupation - (N + doping)| at T = 0: {dev:.1e}')
+
+    # the filling is (N - W_below) / W_level at the mu of the run
+    e, wts, _ = energy_file('metal.hdf5', work)
+    out = work / 'fermilevel' / 'metal' / 'out.hdf5'
+    with h5py.File(out, 'r') as f:
+        mu = float(f['.quantities/mu'][int(np.argmin(f['.quantities/tempAxis'][()]))])
+        charge = float(f['.structure/charge'][()])
+    wfull = np.broadcast_to(wts[:, None, None], e.shape)
+    below = float(wfull[e < mu - 1e-10].sum())
+    level = float(wfull[np.abs(e - mu) <= 1e-10].sum())
+    m = re.search(r'filling ([0-9.]+)', (out.parent / 'config.log').read_text())
+    ref = (charge - below) / level
+    report('fermi_level_T0/filling', m is not None and abs(float(m.group(1)) - ref) < 1e-6,
+           f'printed {m.group(1) if m else None}, (N - W_below) / W_level = {ref:.6f}')
+
+    # N exactly on a plateau boundary: no level, the count is exact without it
+    f0 = '{W}/metal.hdf5'
+    cfg = kc._general(f0, 'temp', extra=f'ElectronOccupation = {below!r}\n') + kc._temp(poly)
+    out = run(a.binary, cfg, work, 'fermilevel/plateau')
+    with h5py.File(out, 'r') as f:
+        occ = float(f['.quantities/occupation'][int(np.argmin(f['.quantities/tempAxis'][()]))])
+    log = (out.parent / 'config.log').read_text()
+    report('fermi_level_T0/plateau_boundary', abs(occ - below) < 1e-13 and 'Fermi level at' not in log,
+           f'N = W_below: occupation - N = {occ - below:.1e}, no level filled')
+
 CHECKS = {
     'mpi_ranks': check_mpi_ranks,
     'mode_equivalence': check_mode_equivalence,
@@ -443,6 +494,7 @@ CHECKS = {
     'additive_terms_mode_equivalence': check_additive_terms_mode_equivalence,
     'default_eta': check_default_eta,
     'new_keyword_errors': check_new_keyword_errors,
+    'fermi_level_T0': check_fermi_level_T0,
 }
 
 # Checks for features in development, reported as SKIP until they exist.

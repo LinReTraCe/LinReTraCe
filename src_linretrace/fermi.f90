@@ -257,6 +257,35 @@ module Mfermi
     endif
   end function fermi_T0_dp
 
+  ! T=0 occupation with a partially filled level at e = mu: 1 below -tol,
+  ! 0 above +tol, f0 within (Mfermilevel). tol = 0, f0 = 1/2: fermi_T0
+  pure elemental function fermi_T0_level_dp(eps, f0, tol) result(f)
+    implicit none
+    real(8), intent(in) :: eps, f0, tol
+    real(8)             :: f
+    if (eps < -tol) then
+      f = 1.d0
+    else if (eps > tol) then
+      f = 0.d0
+    else
+      f = f0
+    endif
+  end function fermi_T0_level_dp
+
+  pure elemental function fermi_T0_level_qp(eps, f0, tol) result(f)
+    implicit none
+    real(16), intent(in) :: eps, f0
+    real(8), intent(in)  :: tol
+    real(16)             :: f
+    if (eps < -real(tol,16)) then
+      f = 1.q0
+    else if (eps > real(tol,16)) then
+      f = 0.q0
+    else
+      f = f0
+    endif
+  end function fermi_T0_level_qp
+
   pure elemental function fermi_T0_qp(eps) result(f)
     implicit none
     real(16), intent(in) :: eps

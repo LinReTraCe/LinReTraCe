@@ -5,6 +5,7 @@ module Mroot
   use Mfermi
   use Mauxiliary
   use psi_fast, only: psi0_imag_dp, psi0_imag_qp
+  use Mfermilevel
 
   interface ndeviation
     module procedure ndeviation_D, ndeviation_Q
@@ -66,6 +67,8 @@ subroutine set_occ_kernels(algo, info)
   implicit none
   type(algorithm) :: algo
   type(runinfo)   :: info
+
+  call reset_fermi_level_T0(info) ! T=0 level filling: set anew by find_mu
 
   if (info%lT0) then
     if (algo%muFermi) then
@@ -485,6 +488,7 @@ subroutine find_mu(mu,dev,target_zero,niitact, edisp, sct, kmesh, imp, algo, inf
   logical  :: lridd   ! selects Ridders' method
   ! Bisection
   logical  :: lbisec  ! selects bisection
+  real(16) :: ntarget ! T=0: demanded electron number
 
   lsecant = .false.
   linint  = .false.
@@ -656,6 +660,13 @@ subroutine find_mu(mu,dev,target_zero,niitact, edisp, sct, kmesh, imp, algo, inf
       endif
       ! re-evaluate the deviation at the centered chemical potential
       ! (identically zero in the gap; keeps the reported target_zero consistent)
+      call ndeviation(mu, target_zero, edisp, sct, kmesh, imp, algo, info)
+    else if (.not. (algo%lTMODE .and. algo%lImpurities)) then
+      ! metal, or doped band structure: the demanded charge lies inside the
+      ! level at mu -> fill that level fractionally (Mfermilevel); mu stays
+      ntarget = real(edisp%nelect,16)
+      if (algo%lTMODE .and. algo%lDoping) ntarget = ntarget + real(edisp%doping,16)
+      call fermi_level_T0(mu, ntarget, edisp, sct, kmesh, info)
       call ndeviation(mu, target_zero, edisp, sct, kmesh, imp, algo, info)
     endif
     return
@@ -1207,7 +1218,8 @@ subroutine occ_fermi_T0_D(mu, occ_tot, edisp, sct, kmesh, algo, info)
     do ik = ikstr, ikend
       do iband=1,edisp%nband_max
         occ_loc = occ_loc + &
-        fermi_T0(sct%zqp(iband,ik,is)*(edisp%band(iband,ik,is)-mu)) * kmesh%weight(ik)
+        fermi_T0_level_dp(sct%zqp(iband,ik,is)*(edisp%band(iband,ik,is)-mu), real(info%fT0,8), info%tolT0) &
+        * kmesh%weight(ik)
       enddo
     enddo
   enddo
@@ -1242,7 +1254,8 @@ subroutine occ_fermi_T0_Q(mu, occ_tot, edisp, sct, kmesh, algo, info)
     do ik = ikstr, ikend
       do iband=1,edisp%nband_max
         occ_loc = occ_loc + &
-        fermi_T0_qp(sct%zqp(iband,ik,is)*(edisp%band(iband,ik,is)-mu)) * kmesh%weightQ(ik)
+        fermi_T0_level_qp(sct%zqp(iband,ik,is)*(edisp%band(iband,ik,is)-mu), info%fT0, info%tolT0) &
+        * kmesh%weightQ(ik)
       enddo
     enddo
   enddo

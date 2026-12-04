@@ -214,6 +214,12 @@ module Mtypes
     real(16) :: muQ
 
     integer  :: ik
+
+    ! T = 0, Fermi statistics: occupation of the states within tolT0 of mu,
+    ! i.e. of the level at the Fermi energy (Mfermilevel). The defaults give
+    ! the Heaviside function with 1/2 at e = mu; reset at every step.
+    real(16) :: fT0   = 0.5q0
+    real(8)  :: tolT0 = 0.d0
   end type
 
   type scattering
