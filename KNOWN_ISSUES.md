@@ -21,7 +21,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-12-04 (patch scat-09).
+Last updated: 2026-12-04 (patch scat-10).
 
 ---
 
@@ -833,23 +833,68 @@ e and ħ agree.
 
 ---
 
-### KI-22 — Total energy and activated carriers at T = 0 use a huge-β surrogate
+### KI-22 — Activated electrons and holes at T = 0 (Fermi statistics) ignore the filling of the Fermi level
 
 | | |
 |---|---|
 | Severity | low (output only at T = 0; transport unaffected) |
 | Confidence | confirmed |
-| Location | `src_linretrace/response.F90:calc_total_energy_fermi`, `calc_elecholes_fermi` (and the digamma variants); `main.F90` (CAVEAT 1) |
+| Location | `src_linretrace/response.F90:calc_elecholes_fermi`; `main.F90` (CAVEAT 1) |
 
-At T = 0 these routines evaluate the Fermi function with β = 1e50 instead of
-the step function, which the chemical-potential search has used since its T = 0
-migration. The surrogate saturates to 0 or 1 away from μ but gives 1/2 at
-ε = μ exactly, and 0 or 1 for copies of the Fermi level that differ from μ by
-rounding. Since KI-R42 the occupation at T = 0 fills the level at the Fermi
-energy with f_F (`info%fT0`, states within `info%tolT0` of μ); total energy and
-electron/hole counts still see the level as empty or full, depending on the
-side of μ its eigenvalues fall. Fix: T = 0 branches that use
-`fermi_T0_level` with `info%fT0` and `info%tolT0`, as `occ_fermi_T0_*` do.
+At T = 0 the Fermi variants of the auxiliary outputs evaluate the Fermi
+function with β = 1e50 instead of the step function. The surrogate saturates
+to 0 or 1, so the level at the Fermi energy, which the occupation fills with
+f_F since KI-R42 (`info%fT0`, states within `info%tolT0` of μ), counts as
+empty or full. `.quantities/electrons` and `holes` are therefore
+discontinuous at T = 0:
+
+| case | T = 0 | T = 1 K | T → 0⁺ limit |
+|---|---|---|---|
+| test metal, holes per cell | 0 | 0.00787 | min(f_F, 1 − f_F) W_level = 0.00787 |
+| semiconductor, 0.003 electrons/cell doping, electrons per cell | 0.002 | 0.003 | 0.003 |
+
+Not affected: the total energy (`calc_total_energy_fermi`), because each
+state's occupation is weighted with its energy relative to μ, which vanishes
+for the level (T = 0 agrees with the extrapolation from 1 and 2 K to 1e-6);
+and the digamma variants, which are smooth at T = 0 for Γ > 0 (T = 0, 0.1 K
+and 0.2 K agree). Fix: a T = 0 branch in `calc_elecholes_fermi` with
+`fermi_T0_level` / `info%fT0` / `info%tolT0`, as `occ_fermi_T0_*` use;
+optionally the same in `calc_total_energy_fermi` to retire the surrogate (no
+change in its results).
+
+---
+
+### KI-23 — Chemical potential at T = 0 with impurity levels is undetermined
+
+| | |
+|---|---|
+| Severity | low–medium (T = 0 only; μ off by meV, depends on the temperature grid) |
+| Confidence | confirmed |
+| Location | `src_linretrace/root.F90:find_mu` (T = 0 branch) |
+
+With impurity levels and Fermi statistics at T = 0, the charge balance is a
+staircase over band levels and impurity levels. When the demanded charge lies
+on a plateau between two levels, every μ on that plateau satisfies it, and the
+bisection returns some point of it, set by the bracket history (the μ of the
+previous temperature). The code comment in `find_mu` acknowledges this and
+recommends a small finite temperature instead. Neither the mid-gap rule nor
+the level filling of KI-R42 applies with impurities.
+
+Example: two-band semiconductor (conduction band bottom −0.00338 eV), donor
+level 20 meV below it (2e19 cm⁻³), no acceptors. μ(T = 0) = −0.005607 eV with
+the grid 0, 2, 4 K and −0.005954 eV with 0, 20, 40 K. The T → 0⁺ limit is the
+midpoint between donor level and band bottom, −0.013381 eV; μ(2 K) =
+−0.013419 eV approaches it. At T = 0, transport with finite Γ depends on μ
+through the Lorentzian tails, and the occupation-type outputs depend on it
+too.
+
+Fix: treat the T = 0 charge balance as one staircase over all levels, bands
+and impurities alike, and take the T → 0⁺ limit in both cases. On a plateau,
+place μ at the midpoint between the bounding levels (band edge or impurity
+level); this generalises the mid-gap rule. Inside a step, place μ at the level
+and fill it fractionally: Mfermilevel for a band level, a fractional
+ionisation (with the degeneracy factor of `gfermi_T0`) for an impurity level,
+as for a compensated donor. Test against the finite-T limit, as above.
 
 ---
 

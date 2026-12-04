@@ -5,7 +5,7 @@ been closed, with the patch that closed them and the evidence. Kept for
 provenance: the numbers `KI-Rnn` and `PERF-Rnn` are permanent and cited in
 tests and code comments. New entries get the next free number.
 
-Last updated: 2026-12-04 (patch scat-09).
+Last updated: 2026-12-04 (patch scat-10).
 
 ---
 
@@ -1042,13 +1042,13 @@ the T = 0 occupation kernels use them through `fermi_T0_level`. Their defaults
 (1/2, 0) reproduce the previous Heaviside function, and they are reset at every
 step. μ itself is unchanged, so transport and all other outputs are bitwise
 identical. It applies to metals and to doped band structures; undoped gapped
-systems keep μ at mid-gap, and impurity levels at T = 0 are not treated. The
+systems keep μ at mid-gap, and impurity levels at T = 0 are not treated (KI-23). The
 kernel prints the level and its filling.
 
 `kernel_consistency.py` (`fermi_level_T0`): occupation = N (+ doping) to 1e-13
 for metals, a spin-polarised metal and a doped semiconductor; the printed
 filling equals (N − W_below)/W_level; with N exactly on a plateau boundary no
-level is filled. Total energy and electron/hole counts at T = 0 remain KI-22.
+level is filled. The electron/hole counts at T = 0 remain KI-22.
 
 ---
 
