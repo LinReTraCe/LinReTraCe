@@ -11,8 +11,9 @@ module Mparams
   ! mathematical constant pi (quad)
   real(16),    parameter :: piQ     = 3.1415926535897932384626433832795028841971693993751Q0
 
-  ! boltzmann constant in eV / K
-  real(8),     parameter :: kB      = 8.6173324D-5
+  ! boltzmann constant in eV / K, CODATA 2018 (exact since the 2019 SI);
+  ! identical to kB_eV in structure/units.py (testsuite/tests/test_constants.py)
+  real(8),     parameter :: kB      = 8.617333262D-5
   ! plancks constant in eV * s
   real(8),     parameter :: hbarevs = (4.135667516D-15)/(2.d0*pi)
   ! plancks constant in J * s

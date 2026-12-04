@@ -200,7 +200,7 @@ def check_mu_sources(a, work):
 
 # ---------------------------------------------------------------- additive scattering terms
 
-KB = 8.6173324e-5   # Boltzmann constant of the kernel [eV/K]
+from structure.units import kB_eV as KB  # Boltzmann constant [eV/K], same as the kernel
 
 
 def gammas(out):

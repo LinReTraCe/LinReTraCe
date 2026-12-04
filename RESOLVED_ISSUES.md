@@ -5,7 +5,7 @@ been closed, with the patch that closed them and the evidence. Kept for
 provenance: the numbers `KI-Rnn` and `PERF-Rnn` are permanent and cited in
 tests and code comments. New entries get the next free number.
 
-Last updated: 2026-12-04 (patch scat-07).
+Last updated: 2026-12-04 (patch scat-08).
 
 ---
 
@@ -18,7 +18,7 @@ with the temperature documented and validated in Kelvin while all energies are
 in eV. `beta` was therefore too small by `1/kB ~ 1.16e4`, i.e. the df/da kernel
 was evaluated at a temperature four orders of magnitude too high. Fixed by
 adding `kB_eV` to `structure/units.py` and routing both `digamma_im` and
-`df_da` through a `_beta()` helper. See KI-05 for the remaining duplication.
+`df_da` through a `_beta()` helper. See KI-R41 for the remaining duplication.
 
 ---
 
@@ -589,7 +589,7 @@ visible.
   which hangs unattended scripts. New argument `overwrite`: `None` (default)
   keeps the prompt, `True`/`False` decide without asking.
 - The Boltzmann constant now comes from `structure.units.kB_eV` instead of
-  two local literals (same value; cf. KI-05).
+  two local literals (same value; cf. KI-R41).
 
 ---
 
@@ -994,6 +994,31 @@ coefficients share one parser (`find_spin_coefficients`).
 Also in patch scat-06: `EnergyCoefficients` start at the power 0
 (`e_0 + e_1 |w| + ...`, previously `e_1 |w| + e_2 |w|^2 + ...`) and are valid
 in every scattering mode. The keyword had not been used for published data.
+
+---
+
+### KI-R41 — Boltzmann constant defined in several places with three values (was KI-05)
+
+*Closed by patch scat-08.* Severity low. k_B was defined independently in
+the Fortran kernel (`8.6173324e-5`, CODATA 2010), in `structure/units.py`,
+`scripts/selfconsistent_chemicalpotential.py`, `structure/w2dyn.py` and
+`structure/wannier_dmft.py` (`8.61733034e-5`), and in `postproc/output.py`
+(`8.617333262e-5`), plus literals in four test files. The values differed by
+about 1e-7 relative; the hazard was a further copy, or one edited and the
+others not (cf. KI-R1, KI-R9).
+
+`structure.units.kB_eV` is now the only Python definition, with the CODATA
+2018 value `8.617333262e-5` eV/K (exact since the 2019 SI: 1.380649e-23 J/K
+over 1.602176634e-19 C); every other module and test imports it. The Fortran
+parameter `kB` carries the same value. `testsuite/tests/test_constants.py`
+checks the CODATA value, the equality of the Python and Fortran definitions,
+and that no other file in the repository defines the constant.
+
+Effect on results: the kernel's k_B changed by 1.0e-7 relative. Transport
+coefficients and μ change by about 1e-6 relative to each dataset's scale, at
+most 2e-4 in near-cancelling quantities (B-field and Boltzmann L12 at low T);
+μ by up to 8e-9 eV. The T = 0 occupation of a metal flipped by one k-point
+weight (KI-21). The other constants are KI-20.
 
 ---
 

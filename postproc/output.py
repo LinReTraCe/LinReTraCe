@@ -18,7 +18,7 @@ from structure.dos import calcDOS
 
 # Sommerfeld value of the Lorenz number: L0 = pi^2/3 * (kB/e)^2
 # kB in eV/K, e cancels -> L0 in V^2/K^2 = W*Ohm/K^2
-_kB_eV = 8.617333262e-5  # eV/K
+from structure.units import kB_eV as _kB_eV  # eV/K
 _L0    = (np.pi**2 / 3.0) * _kB_eV**2  # 2.4430e-8 V^2/K^2
 
 class LRTCoutput(object):

@@ -50,6 +50,7 @@ fails if any fails. Each file also runs on its own:
 
 | File | Scope |
 |---|---|
+| `test_constants.py` | one Boltzmann constant: CODATA 2018, equal in Python and Fortran, no other copy in the repository |
 | `test_dft_symmetry.py` | symmetry operations of DFT calculations (`structure/dft.py`) |
 | `test_fullscattering.py` | `scattering/fullscattering.py` and `lscat_template` |
 | `test_kernel_cascade.py` | refinement cascade: kernel-width ladder, tolerances, output size |

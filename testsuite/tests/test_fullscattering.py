@@ -11,8 +11,8 @@ check:
    scattering array follows its order step by step.
 2. ``defineTemperatureList`` rejects empty, multi-dimensional, non-finite,
    non-positive, unsorted and repeated temperatures.
-3. ``defineTemperatures`` output is unchanged (bitwise) by the switch to
-   ``structure.units.kB_eV``.
+3. ``defineTemperatures``: linear and logarithmic grids, and beta = 1/(kB T)
+   with the single Boltzmann constant ``structure.units.kB_eV``.
 4. ``defineChemicalPotentials``: the logarithmic grid spans the shifted
    endpoints, reproducing the kernel's own MuMode grid (main.F90).
 5. ``createOutput(overwrite=...)``: True overwrites, False keeps, None asks.
@@ -43,7 +43,7 @@ if str(ROOT) not in sys.path:
 
 from scattering.fullscattering import FullScattering  # noqa: E402
 
-KB_LITERAL = 8.61733034e-5   # value hard-coded before the switch to units.kB_eV
+from structure.units import kB_eV  # noqa: E402
 FAILED = []
 
 
@@ -80,7 +80,7 @@ def test_temperature_list(efile, workdir):
     with h5py.File(out, 'r') as h5:
         q = h5['.quantities']
         check(np.array_equal(q['tempAxis'][()], temps), 'tempAxis written verbatim')
-        check(np.allclose(q['betaAxis'][()], 1.0/(KB_LITERAL*temps), rtol=1e-15, atol=0),
+        check(np.allclose(q['betaAxis'][()], 1.0/(kB_eV*temps), rtol=1e-15, atol=0),
               'betaAxis = 1/(kB T)')
         check(q['Tmin'][()] == 10.0 and q['Tmax'][()] == 300.0, 'Tmin / Tmax from the list ends')
         check(q['nT'][()] == temps.size, 'nT = length of the list')
@@ -106,13 +106,13 @@ def test_temperature_list_rejections(efile):
 
 
 def test_define_temperatures_unchanged(efile):
-    print('defineTemperatures: unchanged by the kB refactoring')
+    print('defineTemperatures: grids and beta = 1/(kB T)')
     for tlog in (False, True):
         scat = FullScattering(efile)
         temps = scat.defineTemperatures(tmin=10, tmax=300, nt=7, tlog=tlog)
         ref_t = (np.logspace(1, np.log10(300), 7) if tlog else np.linspace(10, 300, 7))
         check(np.array_equal(temps, ref_t) and
-              np.array_equal(scat.betas, 1.0/(ref_t*KB_LITERAL)),
+              np.array_equal(scat.betas, 1.0/(ref_t*kB_eV)),
               'tlog={} bitwise identical'.format(tlog))
 
 

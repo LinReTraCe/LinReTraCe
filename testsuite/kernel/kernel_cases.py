@@ -28,6 +28,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scattering.fullscattering import FullScattering  # noqa: E402
+from structure.units import kB_eV  # noqa: E402
 
 METAL_T = [30.0, 150.0, 400.0]          # scattering-file temperatures, metal
 SEMI_T = [200.0, 450.0, 900.0]           # scattering-file temperatures, semiconductor
@@ -129,7 +130,7 @@ def intrinsic_mu(energyfile, temperature, nval):
     with h5py.File(energyfile, 'r') as f:
         e = f['energies'][()]
         wts = f['.kmesh/weights'][()]
-    beta = 1.0 / (8.617333262e-5 * temperature)
+    beta = 1.0 / (kB_eV * temperature)
     ec, ev = e[:, nval:], e[:, :nval]
     lw = np.log(wts)[:, None]
 

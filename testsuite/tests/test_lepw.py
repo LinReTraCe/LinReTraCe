@@ -51,6 +51,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from structure.units import kB_eV  # noqa: E402
+
 _spec = importlib.util.spec_from_file_location(
     'test_lwann_bfield', Path(__file__).resolve().parent / 'test_lwann_bfield.py')
 _bfield = importlib.util.module_from_spec(_spec)
@@ -289,7 +291,7 @@ def test_analyse(tmp, energies, kgrid):
     gasym = np.where(energies > mu, 40.0, 5.0) + 3.0 * np.sin(7.0 * energies)**2
     to_scattering(tmp, 'asym', energies, gasym, (300.0,))
     r = analysis.analyse(str(tmp / 'energy.hdf5'), str(tmp / 'asym.hdf5'), windows=[(-0.5, 0.0), (0.0, 0.5)])[0]
-    kT = 300.0 * 8.617333262e-5
+    kT = 300.0 * kB_eV
     x = energies - r['mu']
     with h5py.File(tmp / 'energy.hdf5', 'r') as h5:
         wk, ncharge = h5['.kmesh/weights'][()], h5['.bands/charge'][()]

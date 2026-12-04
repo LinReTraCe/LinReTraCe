@@ -9,6 +9,8 @@ import matplotlib.pyplot as plt
 from   scipy.special import digamma
 import scipy.optimize
 
+from structure.units import kB_eV
+
 
 ''' digamma occupation '''
 def occ(e,gamma,mu,beta):
@@ -32,7 +34,7 @@ def main():
 
   ''' temperature / beta range '''
   TT = np.linspace(5,300,100, endpoint=True)
-  kB = 8.61733034e-5
+  kB = kB_eV
   BB = 1./(kB * TT)
 
   ''' which gamma(eps) '''

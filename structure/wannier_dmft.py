@@ -100,7 +100,7 @@ from scattering.fullscattering import FullScattering
 
 logger = logging.getLogger(__name__)
 
-_KB_EV = 8.61733034e-5   # Boltzmann constant [eV / K]
+from structure.units import kB_eV as _KB_EV  # Boltzmann constant [eV / K]
 
 
 # ─────────────────────────────────────────────────────────────────────────────

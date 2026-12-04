@@ -21,7 +21,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-12-04 (patch scat-07).
+Last updated: 2026-12-04 (patch scat-08).
 
 ---
 
@@ -267,43 +267,6 @@ if getattr(self, 'customMesh', False):
     raise NotImplementedError('<routine> requires a regular k-grid; '
                               'this object carries a custom/refined mesh.')
 ```
-
----
-
-### KI-05 — `structure/units.py` is not the single source of truth for constants
-
-| | |
-|---|---|
-| Severity | low |
-| Confidence | confirmed |
-| Location | see table |
-
-The Boltzmann constant is defined independently in five places, with three
-different values:
-
-| location | value |
-|---|---|
-| `src_linretrace/params.f90` | `8.6173324e-5` |
-| `scattering/dmftrenormalization.py` | `8.61733034e-5` |
-| `scattering/fullscattering.py` | `8.61733034e-5` |
-| `scripts/selfconsistent_chemicalpotential.py` | `8.61733034e-5` |
-| `postproc/output.py` (`_kB_eV`) | `8.617333262e-5` |
-
-Patch 01 added `kB_eV = 8.61733034e-5` to `structure/units.py` and used it in
-`structure/meshrefine.py`, but did not touch the existing local definitions
-(they are in working code). The differences are ~1e-8 relative and therefore
-harmless numerically; the hazard is that a *sixth* copy gets added, or that one
-is edited and the others are not. The origin of this class of bug was a missing
-constant, not a wrong one — see [Resolved](#resolved), KI-R1.
-
-KI-R9 is the same failure mode on the Fortran side, one severity level up: a
-constant that was typed rather than derived, and typed wrongly. Both argue for
-deriving constants from a single definition wherever the arithmetic allows it.
-
-Suggested cleanup: import `kB_eV` from `structure.units` everywhere on the
-Python side and adopt the CODATA-2018 value `8.617333262e-5` consistently. The
-Fortran parameter should be aligned in the same pass, but that is a Fortran-core
-change.
 
 ---
 
@@ -835,6 +798,59 @@ Ta2PdSe6 test run. `lepw convert` compares every EPW energy with the energy
 file and stops on a mismatch, so an inconsistent setting cannot pass
 unnoticed. Fix: read `case_wsvec.dat` when present and apply the same
 splitting.
+
+---
+
+### KI-20 — Physical constants other than k_B: mixed CODATA vintages, two copies
+
+| | |
+|---|---|
+| Severity | low (relative effects 1e-8 to 1e-5) |
+| Confidence | confirmed (by reading) |
+| Location | `structure/units.py`, `src_linretrace/params.f90` |
+
+After KI-R41 the Boltzmann constant has one value. The other constants still
+mix CODATA 2010, 2014 and 2018 and are defined separately in Python and
+Fortran:
+
+| constant | Python `structure/units.py` | Fortran `params.f90` | CODATA 2018 |
+|---|---|---|---|
+| elementary charge | `1.6021766208e-19` (2014) | `1.6021766208d-19` (2014) | `1.602176634e-19` (exact) |
+| ħ [eV s] | `6.582119569e-16` (2018) | `4.135667516d-15/2π` (2010) | `6.582119569e-16` |
+| ħ [J s] | `1.054571817e-34` (2018) | `6.62607d-34/2π` (6 digits, unused) | `1.054571817e-34` |
+| electron mass | `9.10938356e-31` (2014) | — | `9.1093837015e-31` |
+| Bohr radius [Å] | `0.529177` (6 digits) | — | `0.529177210903` |
+| Rydberg [eV] | `13.605662285137` | — | `13.605693122994` |
+
+The kernel's conductivity prefactor `e/(V ħ)` uses the Fortran pair (about
+4e-8 relative from CODATA 2018). The Rydberg and Bohr values convert Wien2k
+and BoltzTraP2 data; they should match the conversion those codes use
+internally rather than CODATA, which needs checking before any change (the
+Bohr value enters the volume to the third power, about 1e-6). Fix: CODATA-2018
+values where the source code does not dictate otherwise, and a test as for
+k_B (`testsuite/tests/test_constants.py`) that the Python and Fortran copies of
+e and ħ agree.
+
+---
+
+### KI-21 — Occupation reported at T = 0 for a metal is one k-point weight off N
+
+| | |
+|---|---|
+| Severity | low (output only; transport unaffected) |
+| Confidence | confirmed |
+| Location | `src_linretrace/root.F90:find_mu` (T = 0 branch), `main.F90` (occupation output) |
+
+At T = 0 with Fermi statistics on a discrete mesh, the charge count is a
+staircase in μ and the demanded electron number usually falls between two
+plateaus. The bisection converges onto an eigenvalue, and
+`.quantities/occupation` (and `carrier`) report the plateau on whichever side
+the last bits of μ fall: 0.8079 or 0.7801 for N = 0.8 on the 12³ test metal.
+A change of k_B by 1e-7 (KI-R41), which does not enter the T = 0 step, flipped
+it through a 1e-9 eV change of the μ passed in from the previous temperature.
+The transport coefficients agree to 1e-12. Fix: report N (or the mean of the
+two plateaus) at T = 0, or document the occupation at T = 0 as the plateau
+value.
 
 ---
 
