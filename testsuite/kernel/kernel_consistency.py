@@ -467,6 +467,19 @@ def check_fermi_level_T0(a, work):
     report('fermi_level_T0/filling', m is not None and abs(float(m.group(1)) - ref) < 1e-6,
            f'printed {m.group(1) if m else None}, (N - W_below) / W_level = {ref:.6f}')
 
+    # electrons, holes and total energy at T = 0 are the T -> 0 limit
+    # (values at 1 K and 2 K; the energy is linear in T there)
+    for name, model, head in (('metal', 'metal.hdf5', ''),
+                              ('semi_doped', 'semi.hdf5', 'Doping = 0.003\nNominalDoping = T\n')):
+        cfg = kc._general('{W}/' + model, 'temp') + kc._temp(kc._poly(0, 2, 3, '1e-3', '1.0'), head=head)
+        out = run(a.binary, cfg, work, f'fermilevel/limit_{name}')
+        with h5py.File(out, 'r') as f:
+            el, ho, en = (f['.quantities/' + q][()] for q in ('electrons', 'holes', 'energy'))
+        dcar = max(abs(el[0] - el[1]), abs(ho[0] - ho[1]))
+        den = abs(en[0] - (2 * en[1] - en[2]))
+        report(f'fermi_level_T0/limit_{name}', dcar < 1e-9 and den < 1e-8,
+               f'T = 0 vs 1 K: electrons/holes {dcar:.1e}; energy vs linear extrapolation {den:.1e} eV')
+
     # N exactly on a plateau boundary: no level, the count is exact without it
     f0 = '{W}/metal.hdf5'
     cfg = kc._general(f0, 'temp', extra=f'ElectronOccupation = {below!r}\n') + kc._temp(poly)

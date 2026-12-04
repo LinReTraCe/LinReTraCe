@@ -5,7 +5,7 @@ been closed, with the patch that closed them and the evidence. Kept for
 provenance: the numbers `KI-Rnn` and `PERF-Rnn` are permanent and cited in
 tests and code comments. New entries get the next free number.
 
-Last updated: 2026-12-04 (patch scat-10).
+Last updated: 2026-12-04 (patch scat-11).
 
 ---
 
@@ -1048,7 +1048,29 @@ kernel prints the level and its filling.
 `kernel_consistency.py` (`fermi_level_T0`): occupation = N (+ doping) to 1e-13
 for metals, a spin-polarised metal and a doped semiconductor; the printed
 filling equals (N − W_below)/W_level; with N exactly on a plateau boundary no
-level is filled. The electron/hole counts at T = 0 remain KI-22.
+level is filled. The electron/hole counts at T = 0 followed in KI-R43.
+
+---
+
+### KI-R43 — Activated electrons and holes at T = 0 ignored the filling of the Fermi level (was KI-22)
+
+*Closed by patch scat-11.* Severity low (output only at T = 0). The Fermi
+variants of the auxiliary outputs, `calc_elecholes_fermi` and
+`calc_total_energy_fermi`, evaluated T = 0 with β = 1e50 instead of the step
+function. The surrogate counts the level at the Fermi energy, filled with f_F
+by the occupation since KI-R42, as empty or full, so `.quantities/electrons`
+and `holes` jumped at T = 0: holes 0 instead of 0.00787 per cell on the test
+metal, electrons 0.002 instead of 0.003 per cell on a semiconductor doped with
+0.003. Both routines now have a T = 0 branch with `fermi_T0_level` and the
+filling and tolerance of the step (`info%fT0`, `info%tolT0`). The total energy
+was not affected (each state is weighted with its energy relative to μ, which
+vanishes for the level); its branch retires the surrogate for the Fermi
+variants. The digamma variants keep it: they are smooth at T = 0 for Γ > 0.
+
+`kernel_consistency.py` (`fermi_level_T0/limit_*`): electrons and holes at
+T = 0 equal those at 1 K to 1e-17, the total energy equals the linear
+extrapolation from 1 and 2 K to 4e-13 eV, for the metal and the doped
+semiconductor. Other outputs are bitwise unchanged.
 
 ---
 

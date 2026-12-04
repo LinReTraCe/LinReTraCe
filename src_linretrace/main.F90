@@ -699,10 +699,11 @@ program main
        ! (fermi|digamma) x (T=0|T>0) kernel choice is resolved ONCE per step via
        ! procedure pointers (set_occ_kernels), outside all momentum/band loops.
        ! The mu search therefore no longer consumes beta at T=0.
-       ! The gigantic-but-finite beta below remains ONLY as a surrogate for the
-       ! auxiliary quantities that have not been migrated yet
-       ! (calc_total_energy_*, calc_elecholes_*; their fermi variants saturate
-       ! to the exact step values via IEEE overflow). TO DO: migrate these.
+       ! The Fermi variants of the auxiliary quantities (calc_total_energy_fermi,
+       ! calc_elecholes_fermi) use the T=0 step with the filling of the level at
+       ! the Fermi energy (Mfermilevel). The gigantic-but-finite beta below
+       ! remains ONLY for their digamma variants, which are smooth at T=0 for
+       ! Gamma > 0 (checked: T = 0 agrees with T = 0.1 K and 0.2 K).
        ! CAVEAT 2
        ! Kubo kernels then work for all K's and L's. In lprint sigma, rho, sigmaB, RH work.
        ! But Seebeck and Nernst have a 1/T factor. Physically these quantitites are zero. Indeed, the Onsager coefficients decay with at least T^2.

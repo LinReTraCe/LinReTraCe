@@ -1878,7 +1878,12 @@ subroutine calc_total_energy_fermi(energy_tot, edisp, sct, kmesh, imp, algo, inf
   do is = 1,edisp%ispin
     do ik = ikstr, ikend
       do iband=1,edisp%nband_max
-        energy(iband,ik,is) = fermi_qp(sct%zqp(iband,ik,is)*(edisp%band(iband,ik,is)-info%muQ), info%betaQ)   ! occupation
+        if (info%lT0) then ! step function, level at the Fermi energy filled with fT0 (Mfermilevel)
+          energy(iband,ik,is) = fermi_T0_level_qp(sct%zqp(iband,ik,is)*(edisp%band(iband,ik,is)-info%muQ), &
+                                                  info%fT0, info%tolT0)
+        else
+          energy(iband,ik,is) = fermi_qp(sct%zqp(iband,ik,is)*(edisp%band(iband,ik,is)-info%muQ), info%betaQ)   ! occupation
+        endif
         energy(iband,ik,is) = energy(iband,ik,is) * kmesh%weightQ(ik) * energy_post_factor(iband,ik,is) ! multiplied with weight and energy gives the energy
       enddo
     enddo
@@ -2014,8 +2019,13 @@ subroutine calc_elecholes_fermi(electrons_total, holes_total, edisp, sct, kmesh,
   do is = 1,edisp%ispin
     do ik = ikstr, ikend
       do iband=1,edisp%nband_max
-        elecs = fermi_qp(sct%zqp(iband,ik,is)*(edisp%band(iband,ik,is)-info%muQ), info%betaQ)
-        holes = omfermi_qp(sct%zqp(iband,ik,is)*(edisp%band(iband,ik,is)-info%muQ), info%betaQ)
+        if (info%lT0) then ! step function, level at the Fermi energy filled with fT0 (Mfermilevel)
+          elecs = fermi_T0_level_qp(sct%zqp(iband,ik,is)*(edisp%band(iband,ik,is)-info%muQ), info%fT0, info%tolT0)
+          holes = 1.q0 - elecs
+        else
+          elecs = fermi_qp(sct%zqp(iband,ik,is)*(edisp%band(iband,ik,is)-info%muQ), info%betaQ)
+          holes = omfermi_qp(sct%zqp(iband,ik,is)*(edisp%band(iband,ik,is)-info%muQ), info%betaQ)
+        endif
 
         if (algo%lTMODE .and. edisp%gapped(is)) then
           if (iband <= edisp%valenceBand(is)) then
