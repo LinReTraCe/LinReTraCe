@@ -35,6 +35,8 @@ subroutine read_config(algo, edisp, sct, temp, pot, imp)
   integer :: subsubsearch_start, subsubsearch_end
   integer :: pst, empty
   integer :: er
+  integer :: nmusources
+  character(len=256) :: mustring
 
   real(8), allocatable :: impurityinfo(:)
   character(len=256), allocatable :: impdescription(:)
@@ -143,6 +145,7 @@ subroutine read_config(algo, edisp, sct, temp, pot, imp)
   algo%lRedoMudft     = .false.
   algo%lOldmuHdf5     = .false.
   algo%lOldmuText     = .false.
+  algo%lMuFromScatteringFile = .false.
 
   ! algo%lEnergyOutput  = .false.
   algo%lBoltzmann     = .true.
@@ -361,21 +364,30 @@ subroutine read_config(algo, edisp, sct, temp, pot, imp)
     endif
 
     !--------------------------------------------------------------------------------
-    allocate(dictionary(6))
+    allocate(dictionary(7))
     dictionary(1) = 'ConstantMu'
     dictionary(2) = 'OldMuHdf5'
     dictionary(3) = 'OldMuText'
     dictionary(4) = 'NImp'
     dictionary(5) = 'Doping'
     dictionary(6) = 'NominalDoping'
+    dictionary(7) = 'MuFromScatteringFile'
     call spell_check(search_start,search_end, '[TempMode]', dictionary, er, erstr)
     deallocate(dictionary)
     if (er /= 0) call stop_with_message(stdout, erstr)
     !--------------------------------------------------------------------------------
 
+    ! sources of a fixed chemical potential: at most one may be given
+    nmusources = 0
     call float_find('ConstantMu', pot%mu_config, search_start, search_end, found)
     if (found) then
       algo%muSearch = .false.
+      nmusources = nmusources + 1
+    endif
+    call bool_find('MuFromScatteringFile', algo%lMuFromScatteringFile, search_start, search_end, found)
+    if (algo%lMuFromScatteringFile) then
+      algo%muSearch = .false.
+      nmusources = nmusources + 1
     endif
 
     call string_find('OldMuHdf5', algo%input_mu_hdf5, search_start, search_end, found)
@@ -394,6 +406,15 @@ subroutine read_config(algo, edisp, sct, temp, pot, imp)
       else
         algo%lOldmuText = .false.
       endif
+    else
+      call string_find('OldMuText', mustring, search_start, search_end, found)
+      if (found) nmusources = nmusources + 1
+    endif
+    if (algo%lOldmuHdf5) nmusources = nmusources + 1
+    if (algo%lOldmuText) nmusources = nmusources + 1
+    if (nmusources > 1) then
+      call stop_with_message(stderr, &
+        'Give at most one of ConstantMu, OldMuHdf5, OldMuText and MuFromScatteringFile in [TempMode]')
     endif
 
     call bool_find('NominalDoping', algo%lNominalDoping, search_start, search_end, found)
@@ -470,6 +491,10 @@ subroutine read_config(algo, edisp, sct, temp, pot, imp)
 
     if (algo%lScatteringFile .and. algo%lScatteringText) then
       call stop_with_message(stdout, 'Provide either ScatteringFile OR ScatteringText')
+    endif
+
+    if (algo%lMuFromScatteringFile .and. .not. algo%lScatteringFile) then
+      call stop_with_message(stderr, 'MuFromScatteringFile requires a ScatteringFile in [TempMode][[Scattering]]')
     endif
 
     ! optional ADDITIVE phenomenological coefficients on top of a scattering

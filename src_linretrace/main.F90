@@ -342,6 +342,9 @@ program main
       else if (algo%lOldmuText) then
         call read_muT_text(algo, temp, pot%MM)   ! this usually comes from lprint -> double
         pot%QMM = pot%MM
+      else if (algo%lMuFromScatteringFile) then
+        ! pot%MM / pot%QMM already hold .quantities/muAxis (read_preproc_scattering_hdf5)
+        continue
       else
         pot%MM  = pot%mu_config ! use fixed config mu for all points (config file)
         pot%QMM = pot%mu_config
@@ -547,6 +550,8 @@ program main
           write(stdout,*) '  from hdf5 file: ', trim(adjustl(algo%input_mu_hdf5))
         else if (algo%lOldmuText) then
           write(stdout,*) '  from text file: ', trim(adjustl(algo%input_mu_text))
+        else if (algo%lMuFromScatteringFile) then
+          write(stdout,*) '  from scattering file: ', trim(adjustl(algo%input_scattering_hdf5))
         else
           write(stdout,*) '  constant: ', pot%MM(1)
         endif

@@ -126,9 +126,27 @@ def readEpwOutput(fname):
   return {'efermi': efermi, 'fsthick': fsthick, 'kcoords': kcoords, 'states': states}
 
 
+def readMuText(fname, temps, ttol=1e-3):
+  '''
+    Chemical potential per temperature from a text file with two columns,
+    T [K] and mu [eV] ('#' starts a comment). Returns mu in the order of
+    temps; every temperature must be present (tolerance ttol K).
+  '''
+  data = np.atleast_2d(np.loadtxt(fname, comments='#', dtype=np.float64))
+  if data.shape[1] < 2:
+    raise IOError('{}: need two columns, T [K] and mu [eV].'.format(fname))
+  mus = []
+  for t in temps:
+    hit = np.flatnonzero(np.abs(data[:, 0] - t) <= ttol)
+    if hit.size != 1:
+      raise IOError('{}: {} entries for T = {} K (need exactly one).'.format(fname, hit.size, t))
+    mus.append(data[hit[0], 1])
+  return np.array(mus)
+
+
 def convert(energyfile, linewidthfiles, outname, epwout=None, efermi=None, fsthick=None,
             fillerscale=1.0, floor=1e-6, etol=1e-3, ktol=1e-5, usez=False, zclip=False,
-            overwrite=False):
+            overwrite=False, mu=None):
   '''
     Build a LinReTraCe scattering file from EPW self-energies.
 
@@ -143,6 +161,12 @@ def convert(energyfile, linewidthfiles, outname, epwout=None, efermi=None, fsthi
     ktol           : tolerance of the k-point coordinates (modulo 1)
     usez           : take Z of states inside the window from epwout (else Z = 1)
     zclip          : clip Z > 1 to 1 instead of refusing
+    mu             : chemical potential stored for each temperature [eV, absolute]:
+                     None -> the Fermi energy of the EPW run at every temperature;
+                     a number -> that value; a sequence -> one value per temperature,
+                     in ascending temperature order; a file name -> text file with
+                     columns T [K] and mu [eV] (readMuText). Used by the kernel with
+                     [TempMode] MuFromScatteringFile = T.
 
     Gamma = |Im Sigma| (a half-width) in eV. The states that received EPW
     values (inside the window at every temperature) are recorded in the
@@ -246,6 +270,9 @@ def convert(energyfile, linewidthfiles, outname, epwout=None, efermi=None, fsthi
 
   gamma = np.maximum(gamma, floor)
   scat.defineTemperatureList(temps)
+  if isinstance(mu, (str, os.PathLike)):
+    mu = readMuText(mu, temps)
+  summary['mu'] = scat.defineChemicalPotentialList(efermi if mu is None else mu)
   scat.defineScatteringRates(gamma, qpweight=zqp if usez else None)
   scat.createOutput(outname, overwrite=overwrite)
   with h5py.File(outname, 'r+') as h5:

@@ -20,7 +20,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-12-04 (patch scat-03).
+Last updated: 2026-12-04 (patch scat-05).
 
 ---
 
@@ -1904,6 +1904,28 @@ the residual of the root search and carries no physical information; the
 `testsuite/kernel` now contains a spin-polarised metal (rigid exchange
 splitting of the metal model) with Up/Dn scattering, two-term Z and energy
 coefficients, and MuMode; all cases also run under `-fcheck=all`.
+
+### KI-R39 — Fixed chemical potentials: temperatures unchecked, sources silently overridden
+
+*Closed by patch scat-05.* Severity medium: wrong μ assigned without a message.
+
+- `OldMuText` read (T, μ) pairs but compared only the number of lines with the
+  temperature grid; the temperature column was discarded. `OldMuHdf5` compared
+  only the array length. μ values of another run, or in another order, were
+  used silently. Both now stop unless every temperature agrees with the grid of
+  the run (relative 10⁻⁶, absolute 10⁻⁶ K near T = 0).
+- `ConstantMu`, `OldMuHdf5` and `OldMuText` could be given together; the last
+  one parsed won without a message. At most one source of a fixed μ is now
+  accepted, together with the new `MuFromScatteringFile`.
+- `OldMuText` reported a missing file as "ScatteringText Input file cannot be
+  opened".
+
+New in the same patch: `[TempMode] MuFromScatteringFile = T` takes μ(T) from
+`.quantities/muAxis` of the scattering file. `FullScattering` sets it with
+`defineChemicalPotentialList` and marks it with `.quantities/muExplicit`; the
+kernel warns if the flag is absent or false (the axis then holds the
+energy-file μ at every temperature). `lepw convert` stores the Fermi energy of
+the EPW run, or `--mu` / `--mu-text`.
 
 ---
 

@@ -178,6 +178,25 @@ def main():
             ok = ok and np.allclose(g2[it], ge, rtol=1e-13, atol=0) and np.allclose(z2[it], ze, rtol=1e-6, atol=0)
         check(ok, '--filler-scale 2, --floor, --z (Z inside the window, 1 outside)')
 
+        print('chemical potential per temperature')
+        def read_mu(path):
+            with h5py.File(path, 'r') as h5:
+                return h5['.quantities/muAxis'][()], bool(h5['.quantities/muExplicit'][()])
+        mus, explicit = read_mu(tmp / 's.hdf5')
+        check(np.all(mus == EF) and explicit, 'default: Fermi energy of the EPW run at every temperature')
+        rc, log = run(base + ['-o', tmp / 'm1.hdf5', '--mu', '0.41'], tmp)
+        mus, explicit = read_mu(tmp / 'm1.hdf5')
+        check(rc == 0 and np.all(mus == 0.41) and explicit, '--mu: one value for all temperatures')
+        table = {50.0: 0.36, 125.5: 0.365, 300.0: 0.372}
+        (tmp / 'mu.txt').write_text('# T mu\n' + ''.join('{} {}\n'.format(t, table[t]) for t in (300.0, 50.0, 125.5)))
+        rc, log = run(base + ['-o', tmp / 'm2.hdf5', '--mu-text', tmp / 'mu.txt'], tmp)
+        mus, explicit = read_mu(tmp / 'm2.hdf5')
+        check(rc == 0 and np.array_equal(mus, [table[t] for t in sorted(TEMPS)]) and explicit,
+              '--mu-text: values matched to the sorted temperature axis')
+        (tmp / 'mu_bad.txt').write_text('50 0.36\n300 0.372\n')
+        rc, log = run(base + ['-o', tmp / 'm3.hdf5', '--mu-text', tmp / 'mu_bad.txt'], tmp)
+        check(rc != 0 and '125.5' in log, '--mu-text without an entry for one temperature refused')
+
         print('refusals')
         rc, log = run(base + ['-o', tmp / 's.hdf5'], tmp)
         check(rc != 0 and 'exists' in log, 'existing output without --force')

@@ -31,6 +31,7 @@ from scattering.fullscattering import FullScattering  # noqa: E402
 
 METAL_T = [30.0, 150.0, 400.0]          # scattering-file temperatures, metal
 SEMI_T = [200.0, 450.0, 900.0]           # scattering-file temperatures, semiconductor
+METAL_MU = [-0.09, -0.10, -0.12]         # explicit mu(T) on METAL_T [eV, absolute]
 TEXT_T = [10.0, 60.0, 300.0, 800.0]      # ScatteringText temperatures
 EQUIV_T = [100.0, 200.0, 300.0, 400.0]   # exactly the polynomial grid TMinimum=100 TMaximum=400 TPoints=4
 
@@ -43,10 +44,12 @@ def _ltb(model, mesh, filling, out, extra=()):
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def _scattering_file(energyfile, temps, out, gap_shift):
-    """k- and band-dependent Gamma, Z and band shift on an explicit T list."""
+def _scattering_file(energyfile, temps, out, gap_shift, mus=None):
+    """k- and band-dependent Gamma, Z and band shift on an explicit T list; optional mu(T)."""
     fs = FullScattering(str(energyfile))
     fs.defineTemperatureList(temps)
+    if mus is not None:
+        fs.defineChemicalPotentialList(mus)
     ns, nk, nb = fs.getDependencies()
     e = fs.getEnergies() - fs.mudft                       # [spin, k, band]
     t = np.asarray(temps)[:, None, None, None]
@@ -152,6 +155,10 @@ def build_inputs(workdir):
         _ltb('semiconductor.tbdata', (10, 10, 10), 2.0, w / 'semi.hdf5', extra=('--red',))
     if not (w / 'metal_scat.hdf5').exists():
         _scattering_file(w / 'metal.hdf5', METAL_T, w / 'metal_scat.hdf5', gap_shift=False)
+    if not (w / 'metal_scat_mu.hdf5').exists():
+        _scattering_file(w / 'metal.hdf5', METAL_T, w / 'metal_scat_mu.hdf5', gap_shift=False, mus=METAL_MU)
+    if not (w / 'metal_mu.txt').exists():
+        (w / 'metal_mu.txt').write_text(''.join(f'{t!r} {m!r}\n' for t, m in zip(METAL_T, METAL_MU)))
     if not (w / 'semi_scat.hdf5').exists():
         _scattering_file(w / 'semi.hdf5', SEMI_T, w / 'semi_scat.hdf5', gap_shift=True)
     for name, ef in (('metal', 'metal.hdf5'), ('semi', 'semi.hdf5')):
@@ -217,6 +224,9 @@ def cases():
         + _temp('ScatteringFile = {W}/metal_scat.hdf5\nScatteringOffset = 2e-3\n'
                 'ScatteringCoefficients = 1e-3 1e-6\nQuasiParticleCoefficients = 0.9\n'),
         ['metal', 'lowT', 'highT', 'file', 'digamma'])
+    add('metal_oldmutext', _general(M, 'temp')
+        + _temp('ScatteringFile = {W}/metal_scat.hdf5\n', head='OldMuText = {W}/metal_mu.txt\n'),
+        ['metal', 'lowT', 'highT', 'file', 'fixedmu'])
     add('metal_constmu', _general(M, 'temp')
         + _temp(_poly(50, 600, 3, '3e-3', '1.0'), head='ConstantMu = -0.05\n'),
         ['metal', 'highT', 'poly', 'fixedmu'])

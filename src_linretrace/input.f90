@@ -414,6 +414,7 @@ subroutine read_preproc_scattering_hdf5(algo, kmesh, edisp, sct, pot, temp)
 
   integer :: iT, ik
   logical :: ltemp
+  logical :: lmuexplicit
 
   call hdf5_init()
   call hdf5_open_file(trim(adjustl(algo%input_scattering_hdf5)), ifile, rdonly=.true.)
@@ -455,6 +456,20 @@ subroutine read_preproc_scattering_hdf5(algo, kmesh, edisp, sct, pot, temp)
   call hdf5_read_data(ifile, "/.quantities/muAxis", pot%MM)
   allocate(pot%QMM(algo%steps))
   pot%QMM = pot%MM
+
+  ! MuFromScatteringFile: the axis is only meaningful if it was set explicitly
+  ! (FullScattering.defineChemicalPotentialList, lepw convert); otherwise it
+  ! holds the chemical potential of the energy file at every temperature
+  if (algo%lTMODE .and. algo%lMuFromScatteringFile) then
+    lmuexplicit = .false.
+    if (hdf5_dataset_exists(ifile, "/.quantities/muExplicit")) then
+      call hdf5_read_data(ifile, "/.quantities/muExplicit", lmuexplicit)
+    endif
+    if (.not. lmuexplicit) then
+      call log_master(stdout, 'Warning: MuFromScatteringFile: the chemical potential of the scattering file was')
+      call log_master(stdout, '         not set explicitly; it is the energy-file value at every temperature.')
+    endif
+  endif
 
 
   ! scattering rates
@@ -900,7 +915,10 @@ subroutine read_muT_hdf5(algo, temp, mu)
 
   integer(hid_t)       :: ifile
   real(8), allocatable :: mutemp(:)
+  real(8), allocatable :: ttemp(:)
   integer              :: shapemu(1)
+  integer              :: i
+  character(len=256)   :: msg
 
   call hdf5_open_file(algo%input_mu_hdf5, ifile, rdonly=.true.)
   call hdf5_read_data(ifile, '.quantities/mu', mutemp)
@@ -910,6 +928,16 @@ subroutine read_muT_hdf5(algo, temp, mu)
   if (.not. (algo%steps == shapemu(1))) then
     call stop_with_message(stdout, 'chemical potential array from old file does not match user input')
   endif
+
+  ! the chemical potentials must belong to the temperatures of this run
+  call hdf5_read_data(ifile, '.quantities/tempAxis', ttemp)
+  do i = 1, algo%steps
+    if (.not. same_temperature(ttemp(i), temp%TT(i))) then
+      write(msg,'(A,I0,A,F14.6,A,F14.6,A)') 'OldMuHdf5: temperature ', i, ' of the old run (', ttemp(i), &
+        ' K) differs from this run (', temp%TT(i), ' K)'
+      call stop_with_message(stderr, msg)
+    endif
+  enddo
 
   mu = mutemp
 
@@ -937,7 +965,7 @@ subroutine read_muT_text(algo, temp, mu)
 
   open(unit=10,file=trim(algo%input_mu_text),action='read',iostat=stat)
   if (stat .ne. 0) then
-    call stop_with_message(stderr, 'ScatteringText Input file cannot be opened') ! send to stderr
+    call stop_with_message(stderr, 'OldMuText file cannot be opened') ! send to stderr
   endif
 
   ! line counting
@@ -993,8 +1021,22 @@ subroutine read_muT_text(algo, temp, mu)
 
   do i=1,algo%steps
     read(file_save(i),*) fdum1, mu(i)
+    ! the chemical potentials must belong to the temperatures of this run
+    if (.not. same_temperature(fdum1, temp%TT(i))) then
+      write(str_temp,'(A,I0,A,F14.6,A,F14.6,A)') 'OldMuText: temperature in data line ', i, ' (', fdum1, &
+        ' K) differs from this run (', temp%TT(i), ' K)'
+      call stop_with_message(stderr, str_temp)
+    endif
   enddo
 
 end subroutine
+
+! temperatures from a file (text with finite digits, or another run) against
+! the grid of this run: relative 1e-6, absolute 1e-6 K near T = 0
+logical function same_temperature(t1, t2)
+  implicit none
+  real(8), intent(in) :: t1, t2
+  same_temperature = abs(t1 - t2) <= 1d-6 * max(1.d0, abs(t2))
+end function same_temperature
 
 end module Minput

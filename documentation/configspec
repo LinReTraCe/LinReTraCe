@@ -29,6 +29,11 @@ ________________________________________________________________________________
 ConstantMu         = (default = None)                  # Fix Chemical potential for all temperatures
 OldMuHdf5          = (default = None)                  # Use chemical potentials from old OutputFile
 OldMuText          = (default = None)                  # Use chemical potentials from text file (compatible with lprint mu)
+                                                       # two columns: T [K] mu [eV], one line per temperature of this run
+MuFromScatteringFile = (default = F)                   # T: use the chemical potential of the ScatteringFile (.quantities/muAxis),
+                                                       #    e.g. the Fermi level of an EPW run (lepw convert, --mu, --mu-text)
+                                                       # Give at most one of ConstantMu, OldMuHdf5, OldMuText, MuFromScatteringFile;
+                                                       # the temperatures of OldMuHdf5 / OldMuText must equal those of this run
 NImp               = (default = 0)                     # number of additional impurity levels
 Doping             = (default = 0)                     # Additional doping [cm-3] or [per unitcell] depending on [General] NominalDoping
 NominalDoping      = (default = F)                     # T: Interpret 'Doping' and [[Impurities]] densities

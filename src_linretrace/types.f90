@@ -20,6 +20,7 @@ module Mtypes
     logical :: muSearch       ! mu fixed or find mu?
     logical :: lOldmuHdf5     ! mus from old run
     logical :: lOldmuText     ! mus from text file (lprint or the same format)
+    logical :: lMuFromScatteringFile ! mus from .quantities/muAxis of the scattering file (TempMode)
     logical :: muFermi               ! calculate the occupation with fermi functions instead of digamma functions
     logical :: lScatteringFile       ! do we get the scattering information from another file (hdf5)
     logical :: lScatteringText       ! do we get the scattering information from a text file

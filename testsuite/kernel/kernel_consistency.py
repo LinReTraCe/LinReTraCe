@@ -12,6 +12,9 @@ by construction.
   kweights           a regular grid flagged as custom mesh gives the same result; inconsistent
                      file weights trigger the fallback warning; the low-T mu of the undoped
                      semiconductor equals the intrinsic mu from an independent log-space solver
+  mu_sources         MuFromScatteringFile uses the file's mu(T) and equals OldMuText with the same
+                     values; OldMuHdf5 reproduces the run it was taken from; conflicting or
+                     mismatched mu sources are refused
 
 Checks for the scattering extensions in development are listed in PENDING and
 reported as SKIP until the corresponding keywords exist.
@@ -136,12 +139,64 @@ def check_kweights(a, work):
            f'max |mu - mu_intrinsic| = {dev:.1e} eV over T = {T.min():.0f}..{T.max():.0f} K')
 
 
+def run_failing(binary, text, work, tag):
+    """Run a config that must stop; returns the log text (the kernel exits 0 on errors, KI-20)."""
+    cfg = kc.write_config(text, work / 'inputs', work / tag)
+    kc.run_config(binary, cfg)
+    return cfg.with_suffix('.log').read_text(), (cfg.parent / 'out.hdf5').exists()
+
+
+def check_mu_sources(a, work):
+    """Fixed chemical potential from the scattering file, OldMuText and OldMuHdf5."""
+    M = '{W}/metal.hdf5'
+    scat_mu = 'ScatteringFile = {W}/metal_scat_mu.hdf5\n'
+    fromfile = run(a.binary, kc._general(M, 'temp') + kc._temp(scat_mu, head='MuFromScatteringFile = T\n'),
+                   work, 'mu/fromfile')
+    with h5py.File(fromfile, 'r') as f:
+        mu = f['.quantities/mu'][()]
+    report('mu_sources/file_mu_used', np.array_equal(mu, kc.METAL_MU), f'mu = {mu}')
+
+    text = run(a.binary, kc._general(M, 'temp') + kc._temp(scat_mu, head='OldMuText = {W}/metal_mu.txt\n'),
+               work, 'mu/text')
+    ok, lines, worst = kc.compare_h5(fromfile, text, only=TRANSPORT, atol_map=kc.residual_atol(fromfile))
+    report('mu_sources/file_equals_oldmutext', ok, f'max rel dev {worst:.1e}' + ('' if ok else '\n' + '\n'.join(lines[:8])))
+
+    search = run(a.binary, kc._general(M, 'temp') + kc._temp(scat_mu), work, 'mu/search')
+    old = run(a.binary, kc._general(M, 'temp') + kc._temp(scat_mu, head=f'OldMuHdf5 = {search}\n'), work, 'mu/oldhdf5')
+    # the search keeps mu in quad precision, the output file stores it in double
+    ok, lines, worst = kc.compare_h5(search, old, rtol=1e-12, only=TRANSPORT, atol_map=kc.residual_atol(search))
+    report('mu_sources/oldmuhdf5_roundtrip', ok, f'max rel dev {worst:.1e}' + ('' if ok else '\n' + '\n'.join(lines[:8])))
+
+    log = (work / 'mu' / 'search' / 'config.log').read_text()
+    report('mu_sources/search_ignores_file_mu', 'from scattering file' not in log,
+           'without MuFromScatteringFile the kernel determines mu itself')
+
+    log, _ = run_failing(a.binary, kc._general(M, 'temp') + kc._temp('ScatteringFile = {W}/metal_scat.hdf5\n',
+                         head='MuFromScatteringFile = T\n'), work, 'mu/implicit')
+    report('mu_sources/implicit_file_mu_warns', 'not set explicitly' in log, 'warning for a file without explicit mu')
+
+    poly = kc._poly(30, 400, 3, '2e-3', '1.0')
+    cases = [
+        ('two_sources', kc._temp(scat_mu, head='MuFromScatteringFile = T\nConstantMu = -0.1\n'), 'at most one'),
+        ('two_old_sources', kc._temp(scat_mu, head='OldMuText = {W}/metal_mu.txt\nConstantMu = -0.1\n'), 'at most one'),
+        ('needs_file', kc._temp(poly, head='MuFromScatteringFile = T\n'), 'requires a ScatteringFile'),
+        ('text_wrong_T', kc._temp(kc._poly(30, 400, 3, '2e-3', '1.0'), head='OldMuText = {W}/metal_mu.txt\n'),
+         'OldMuText: temperature'),
+        ('hdf5_wrong_T', kc._temp(kc._poly(30, 400, 3, '2e-3', '1.0'), head=f'OldMuHdf5 = {search}\n'),
+         'OldMuHdf5: temperature'),
+    ]
+    for name, body, msg in cases:
+        log, made = run_failing(a.binary, kc._general(M, 'temp') + body, work, f'mu/err_{name}')
+        report(f'mu_sources/refuses_{name}', msg in log and not made, f'stops with "{msg}"')
+
+
 CHECKS = {
     'mpi_ranks': check_mpi_ranks,
     'mode_equivalence': check_mode_equivalence,
     'mumode_vs_constmu': check_mumode_vs_constmu,
     'fermi_vs_digamma': check_fermi_vs_digamma,
     'kweights': check_kweights,
+    'mu_sources': check_mu_sources,
 }
 
 # Checks for the scattering extensions, enabled once the keywords exist.

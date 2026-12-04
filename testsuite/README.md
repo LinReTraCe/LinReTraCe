@@ -88,6 +88,7 @@ construction. No stored reference is needed.
 | `mumode_vs_constmu` | TempMode with `ConstantMu` and MuMode at the same T and μ |
 | `fermi_vs_digamma` | μ from Fermi and digamma occupation at small Γ |
 | `kweights` | regular mesh flagged as custom mesh; fallback warning for inconsistent weights; low-T μ of the semiconductor against an independent solver |
+| `mu_sources` | μ from the scattering file (`MuFromScatteringFile`) equals `OldMuText` with the same values; `OldMuHdf5` reproduces its source run; conflicting or mismatched μ sources are refused |
 
 Checks for features in development are listed as SKIP (pending).
 Single checks: `python3 testsuite/kernel/kernel_consistency.py --binary bin/linretrace --checks kweights`.
@@ -97,8 +98,8 @@ Single checks: `python3 testsuite/kernel/kernel_consistency.py --binary bin/linr
 `kernel_regression.py` runs the case catalogue of `kernel_cases.py`: metal,
 semiconductor and spin-polarised metal at low (including T = 0) and high
 temperature; Fermi and digamma occupation; polynomial, ScatteringText,
-ScatteringFile (k- and band-dependent Γ, Z and band shifts), MuMode and
-`ConstantMu`; doping and impurity levels; B-field quantities.
+ScatteringFile (k- and band-dependent Γ, Z and band shifts), MuMode,
+`ConstantMu` and `OldMuText`; doping and impurity levels; B-field quantities.
 
 The reference is not part of the repository. It is produced by the binary
 before a change and compared bitwise against the binary after it:

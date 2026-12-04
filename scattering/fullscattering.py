@@ -28,6 +28,7 @@ class FullScattering(object):
 
     self.mumode   = False
     self.tempmode = False
+    self.muexplicit = False # chemical potential axis set by the user (not the energy-file default)
 
   def _loadparams(self):
     ''' check energy file and load in variables '''
@@ -72,6 +73,7 @@ class FullScattering(object):
       self.temps = np.logspace(np.log10(tmin),np.log10(tmax),nt, endpoint=True) # T interval on K
     self.betas = 1.0/(self.temps * kB_eV) # beta interval on eV^-1
     self.mus = np.ones_like(self.temps, dtype=np.float64) * self.mudft
+    self.muexplicit = False
 
     return self.temps
 
@@ -114,8 +116,41 @@ class FullScattering(object):
     self.temps = temps
     self.betas = 1.0/(self.temps * kB_eV) # beta interval on eV^-1
     self.mus   = np.ones_like(self.temps, dtype=np.float64) * self.mudft
+    self.muexplicit = False
 
     return self.temps
+
+  def defineChemicalPotentialList(self, mus):
+    '''
+      Chemical potential for each temperature of the temperature axis, e.g.
+      the Fermi level at which an external self-energy (EPW, DMFT, ...) was
+      computed. Call after defineTemperatures / defineTemperatureList.
+      The kernel uses it with [TempMode] MuFromScatteringFile = T instead of
+      determining mu itself; otherwise it is ignored.
+
+      Parameters
+      ----------
+      mus : float or sequence of float
+          Absolute chemical potential [eV], on the energy scale of the energy
+          file. A scalar applies to all temperatures.
+
+      Returns
+      -------
+      ndarray
+          The chemical potential axis [eV] as stored.
+    '''
+    if not self.tempmode:
+      raise ValueError('Define the temperature axis first (defineTemperatures or defineTemperatureList).')
+    mus = np.array(mus, dtype=np.float64)
+    if mus.ndim == 0:
+      mus = np.full(self.nt, float(mus))
+    if mus.ndim != 1 or mus.size != self.nt:
+      raise ValueError('Need one chemical potential per temperature ({} values), got {}.'.format(self.nt, mus.size))
+    if not np.all(np.isfinite(mus)):
+      raise ValueError('Chemical potentials must be finite.')
+    self.mus = mus
+    self.muexplicit = True
+    return self.mus
 
   def defineChemicalPotentials(self, temp, mumin, mumax, nmu, mlog=False, muabs=False):
     '''
@@ -147,6 +182,7 @@ class FullScattering(object):
 
     self.temps = np.ones_like(self.mus, dtype=np.float64) * temp
     self.betas = 1.0/(self.temps * kB_eV) # beta interval on eV^-1
+    self.muexplicit = True
 
     return self.mus
 
@@ -235,6 +271,7 @@ class FullScattering(object):
       h5out['.quantities/tempAxis'] = self.temps
       h5out['.quantities/betaAxis'] = self.betas
       h5out['.quantities/muAxis']   = self.mus
+      h5out['.quantities/muExplicit'] = bool(self.muexplicit)
       h5out['.quantities/nT']       = self.nt
       h5out['.quantities/Tmin']     = self.tmin
       h5out['.quantities/Tmax']     = self.tmax

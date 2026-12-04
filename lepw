@@ -54,6 +54,11 @@ def parse_args():
                   help='tolerance of the energy comparison with the energy file [eV] (default 1e-3)')
   cv.add_argument('--z', action='store_true', help='use Z from --epw-out for states inside the window (default Z = 1)')
   cv.add_argument('--z-clip', action='store_true', help='with --z: set Z > 1 to 1 instead of stopping')
+  mu = cv.add_mutually_exclusive_group()
+  mu.add_argument('--mu', type=float, metavar='EV',
+                  help='chemical potential stored for all temperatures [eV] (default: Fermi energy of the EPW run)')
+  mu.add_argument('--mu-text', metavar='FILE',
+                  help='chemical potential per temperature: text file with columns T [K], mu [eV]')
   cv.add_argument('-o', '--output', default='scattering.hdf5', help='scattering file to write (default: scattering.hdf5)')
   cv.add_argument('--force', action='store_true', help='overwrite an existing output file')
 
@@ -136,16 +141,19 @@ def main():
 
     s = epw.convert(args.energyfile, files, args.output, epwout=args.epw_out, efermi=args.efermi,
                     fsthick=args.fsthick, fillerscale=args.filler_scale, floor=args.floor,
-                    etol=args.etol, usez=args.z, zclip=args.z_clip, overwrite=True)
+                    etol=args.etol, usez=args.z, zclip=args.z_clip, overwrite=True,
+                    mu=args.mu if args.mu is not None else args.mu_text)
   except (IOError, ValueError) as e:
     print('lepw: {}'.format(e), file=sys.stderr)
     return 1
 
   print('EPW Fermi energy {:.6f} eV, Fermi window +-{} eV'.format(s['efermi'], s['fsthick']))
   print('Largest deviation: energies {:.1e} eV, k-points {:.1e}'.format(s['edev'], s['kdev']))
-  print('{:>10s} {:>8s} {:>12s} {:>12s} {:>12s}'.format('T [K]', 'inside', 'Gamma min', 'Gamma max', 'filler'))
-  for t, n, g0, g1, fl in zip(s['temps'], s['inside'], s['gmin'], s['gmax'], s['filler']):
-    print('{:10.3f} {:8d} {:12.4e} {:12.4e} {:12.4e}'.format(t, n, g0, g1, fl))
+  print('{:>10s} {:>8s} {:>12s} {:>12s} {:>12s} {:>12s}'.format('T [K]', 'inside', 'Gamma min', 'Gamma max',
+                                                               'filler', 'mu [eV]'))
+  for t, n, g0, g1, fl, m in zip(s['temps'], s['inside'], s['gmin'], s['gmax'], s['filler'], s['mu']):
+    print('{:10.3f} {:8d} {:12.4e} {:12.4e} {:12.4e} {:12.6f}'.format(t, n, g0, g1, fl, m))
+  print('mu is used by the kernel with [TempMode] MuFromScatteringFile = T.')
   if s['zclipped']:
     print('Z > 1 set to 1 for {} states.'.format(s['zclipped']))
   print('Wrote {}'.format(args.output))

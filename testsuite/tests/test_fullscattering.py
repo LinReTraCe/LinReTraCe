@@ -139,6 +139,45 @@ def test_chemical_potentials(efile):
               'logarithmic, muabs={} reproduces the kernel grid'.format(muabs))
 
 
+def test_chemical_potential_list(efile, workdir):
+    print('defineChemicalPotentialList: mu per temperature, muExplicit flag')
+    import h5py
+    temps = [10.0, 100.0, 300.0]
+    scat = FullScattering(efile)
+    try:
+        scat.defineChemicalPotentialList([0.1, 0.2, 0.3])
+        check(False, 'refused before a temperature axis exists')
+    except ValueError:
+        check(True, 'refused before a temperature axis exists')
+    scat.defineTemperatureList(temps)
+    for name, bad in (('wrong length', [0.1, 0.2]), ('non-finite', [0.1, np.nan, 0.3])):
+        try:
+            scat.defineChemicalPotentialList(bad)
+            check(False, name + ' accepted')
+        except ValueError:
+            check(True, name + ' rejected')
+    gam = np.full((3, scat.spins, 1, 1), 1e-3)
+
+    def written(mus):
+        scat.defineTemperatureList(temps)
+        if mus is not None:
+            scat.defineChemicalPotentialList(mus)
+        scat.defineScatteringRates(gam)
+        out = os.path.join(workdir, 'mulist.hdf5')
+        scat.createOutput(out, overwrite=True)
+        with h5py.File(out, 'r') as h5:
+            return h5['.quantities/muAxis'][()], bool(h5['.quantities/muExplicit'][()])
+
+    mus, explicit = written(None)
+    check(np.all(mus == scat.mudft) and not explicit, 'default: energy-file mu, muExplicit = False')
+    mus, explicit = written([0.1, 0.2, 0.3])
+    check(np.array_equal(mus, [0.1, 0.2, 0.3]) and explicit, 'list written verbatim, muExplicit = True')
+    mus, explicit = written(0.25)
+    check(np.all(mus == 0.25) and explicit, 'scalar applies to all temperatures')
+    scat.defineTemperatureList(temps)
+    check(not scat.muexplicit, 'a new temperature axis resets the chemical potential')
+
+
 def test_overwrite(efile, workdir):
     print('createOutput: overwrite switch')
     out = os.path.join(workdir, 'scat_overwrite.hdf5')
@@ -228,6 +267,7 @@ def main():
         test_temperature_list_rejections(efile)
         test_define_temperatures_unchanged(efile)
         test_chemical_potentials(efile)
+        test_chemical_potential_list(efile, workdir)
         test_overwrite(efile, workdir)
         test_independence_hardlink(efile, workdir)
         test_template(efile, workdir)
