@@ -89,8 +89,17 @@ construction. No stored reference is needed.
 | `fermi_vs_digamma` | μ from Fermi and digamma occupation at small Γ |
 | `kweights` | regular mesh flagged as custom mesh; fallback warning for inconsistent weights; low-T μ of the semiconductor against an independent solver |
 | `mu_sources` | μ from the scattering file (`MuFromScatteringFile`) equals `OldMuText` with the same values; `OldMuHdf5` reproduces its source run; conflicting or mismatched μ sources are refused |
+| `zero_terms_are_inert` | `ScatteringDOS`, `FermiLiquid` and `EnergyCoefficients` set to zero reproduce the run without them bitwise (polynomial, text, file, MuMode; bare and physical) |
+| `bare_equals_physical_at_Z1` | `EnergyReference` bare and physical agree bitwise for Z = 1, no band shifts and μ = μ0 |
+| `dos_matches_python` | kernel DOS grid and every Γ_nk (`Debug: WriteScattering`) against an independent evaluation with untruncated kernels |
+| `dos_normalisation` | the broadened DOS integrates to the number of bands per spin channel (unpolarised, spin-polarised) |
+| `dos_uniform_Z_identity` | for uniform Z, physical D at width η equals bare D at width η/Z |
+| `fermi_liquid_equivalence` | `FermiLiquid = A` equals `ScatteringCoefficients` 0 0 A(πk_B)² plus `EnergyCoefficients` 0 0 A |
+| `mu_gamma_selfconsistent` | digamma occupation with μ-dependent terms: the final μ is charge neutral for the final Γ |
+| `additive_terms_mode_equivalence` | the new terms on constant Γ and Z give identical results in polynomial, text and file mode |
+| `default_eta` | default broadening halves when the mesh doubles; fallback on custom meshes; same value serial and MPI |
+| `new_keyword_errors` | invalid or inconsistent new keywords are refused |
 
-Checks for features in development are listed as SKIP (pending).
 Single checks: `python3 testsuite/kernel/kernel_consistency.py --binary bin/linretrace --checks kweights`.
 
 ### Regression against a stored reference
@@ -99,7 +108,9 @@ Single checks: `python3 testsuite/kernel/kernel_consistency.py --binary bin/linr
 semiconductor and spin-polarised metal at low (including T = 0) and high
 temperature; Fermi and digamma occupation; polynomial, ScatteringText,
 ScatteringFile (k- and band-dependent Γ, Z and band shifts), MuMode,
-`ConstantMu` and `OldMuText`; doping and impurity levels; B-field quantities.
+`ConstantMu` and `OldMuText`; doping and impurity levels; B-field quantities;
+the additive terms (`EnergyCoefficients`, `FermiLiquid`, `ScatteringDOS`) with
+both energy references in every mode.
 
 The reference is not part of the repository. It is produced by the binary
 before a change and compared bitwise against the binary after it:

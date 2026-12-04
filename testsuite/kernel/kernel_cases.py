@@ -151,6 +151,8 @@ def build_inputs(workdir):
     w.mkdir(parents=True, exist_ok=True)
     if not (w / 'metal.hdf5').exists():
         _ltb('metal.tbdata', (12, 12, 12), 0.8, w / 'metal.hdf5')
+    if not (w / 'metal24.hdf5').exists():
+        _ltb('metal.tbdata', (24, 24, 24), 0.8, w / 'metal24.hdf5')
     if not (w / 'semi.hdf5').exists():
         _ltb('semiconductor.tbdata', (10, 10, 10), 2.0, w / 'semi.hdf5', extra=('--red',))
     if not (w / 'metal_scat.hdf5').exists():
@@ -213,8 +215,8 @@ def cases():
     add('metal_poly_highT_digamma', _general(M, 'temp', fermi=False, bfield=True)
         + _temp(_poly(300, 1000, 4, '1e-2 2e-5', '0.8 -1e-5')), ['metal', 'highT', 'poly', 'digamma'])
     add('metal_energycoeff', _general(M, 'temp')
-        + _temp(_poly(100, 500, 3, '2e-3', '1.0', extra='EnergyCoefficients = 1e-2 5e-2\n')),
-        ['metal', 'highT', 'poly', 'energycoeff'], expect='changes-by-design')
+        + _temp(_poly(100, 500, 3, '2e-3', '1.0', extra='EnergyCoefficients = 0 1e-2 5e-2\n')),
+        ['metal', 'highT', 'poly', 'energycoeff'])
     add('metal_text', _general(M, 'temp')
         + _temp('ScatteringText = {W}/scat_var.txt\nScatteringOffset = 1e-3\n'),
         ['metal', 'lowT', 'highT', 'text'])
@@ -242,12 +244,43 @@ def cases():
                 'QuasiParticleCoefficients = 0.9 -1e-4\n'),
         ['metal', 'spin', 'lowT', 'highT', 'poly'])
     add('metal_spin_energycoeff', _general(MS, 'temp', fermi=False)
-        + _temp(_poly(100, 300, 2, '2e-3', '1.0', extra='EnergyCoefficients = 1e-2 5e-2\n')),
-        ['metal', 'spin', 'highT', 'poly', 'energycoeff', 'digamma'], expect='changes-by-design')
+        + _temp(_poly(100, 300, 2, '2e-3', '1.0', extra='EnergyCoefficients = 0 1e-2 5e-2\n')),
+        ['metal', 'spin', 'highT', 'poly', 'energycoeff', 'digamma'])
     add('metal_spin_mumode', _general(MS, 'mu')
         + "[MuMode]\n[[Scattering]]\nTemperature = 100\nMuMinimum = -0.1\nMuMaximum = 0.1\n"
           "MuPoints = 3\nScatteringRate = 4e-3 6e-3\nQuasiParticleWeight = 0.9 0.8\n",
         ['metal', 'spin', 'mumode'])
+    # ---- additive energy-dependent terms (EnergyCoefficients, FermiLiquid, ScatteringDOS)
+    add('metal_terms_bare_poly', _general(M, 'temp')
+        + _temp(_poly(0, 300, 4, '1e-3', '0.8',
+                      extra='ScatteringDOS = 5e-3 1e-5\nFermiLiquid = 0.5\nEnergyCoefficients = 0 1e-2\n')),
+        ['metal', 'lowT', 'highT', 'poly', 'terms', 'T0'])
+    add('metal_terms_physical_file_digamma', _general(M, 'temp', fermi=False)
+        + _temp('ScatteringFile = {W}/metal_scat.hdf5\nScatteringDOS = 1e-2\nScatteringDOSBroadening = 0.05\n'
+                'FermiLiquid = 0.2\nEnergyReference = physical\n'),
+        ['metal', 'lowT', 'highT', 'file', 'terms', 'digamma'])
+    add('metal_terms_physical_mumode', _general(M, 'mu')
+        + "[MuMode]\n[[Scattering]]\nTemperature = 300\nMuMinimum = -0.2\nMuMaximum = 0.2\n"
+          "MuPoints = 3\nScatteringRate = 5e-3\nQuasiParticleWeight = 0.85\n"
+          "ScatteringDOS = 1e-2\nScatteringDOSKernel = gaussian\nEnergyCoefficients = 0 0 0.1\n"
+          "EnergyReference = physical\n",
+        ['metal', 'highT', 'mumode', 'terms'])
+    add('metal_spin_terms_updn', _general(MS, 'temp')
+        + _temp(_poly(20, 400, 3, '2e-3', '0.9',
+                      extra='UpScatteringDOS = 1e-2\nDnScatteringDOS = 2e-2 1e-5\nFermiLiquid = 0.3 0.1\n'
+                            'EnergyReference = physical\n')),
+        ['metal', 'spin', 'lowT', 'highT', 'poly', 'terms'])
+    add('semi_terms_text_gaussian', _general(S, 'temp', fermi=False)
+        + _temp('ScatteringText = {W}/scat_var.txt\nScatteringDOS = 1e-2\nScatteringDOSKernel = gaussian\n'
+                'EnergyCoefficients = 0 0 0.05\n'),
+        ['semi', 'lowT', 'highT', 'text', 'terms', 'digamma'],
+        # 10 K: L12 is a near-cancellation of electron and hole terms; the rank
+        # summation order of the DOS (1e-16) is amplified to ~1e-9
+        mpi_rtol=1e-6)
+    add('semi_terms_physical_file_bandshift', _general(S, 'temp', fermi=False)
+        + _temp('ScatteringFile = {W}/semi_scat.hdf5\nScatteringDOS = 2e-2\nScatteringDOSBroadening = 0.02\n'
+                'FermiLiquid = 0.3\nEnergyCoefficients = 0 0 0.05\nEnergyReference = physical\n'),
+        ['semi', 'highT', 'file', 'bandshift', 'terms', 'digamma'])
     # ---- semiconductor
     add('semi_poly_lowT', _general(S, 'temp')
         + _temp(_poly(20, 120, 5, '1e-3 1e-6', '1.0')), ['semi', 'lowT', 'poly'],

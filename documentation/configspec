@@ -69,10 +69,29 @@ QuasiParticleCoefficients   = (default = None)         # same as ScatteringCoeff
 UpQuasiParticleCoefficients = (default = None)         # must be a value between 0 and 1 for all temperature points
 DnQuasiParticleCoefficients = (default = None)
 
-EnergyCoefficients          = (default = None)         # OPTIONAL : additional energy dependence of the scattering rate - same as ScatteringCoefficients
-                                                       # n numbers separated by spaces: a b c
-UpEnergyCoefficients        = (default = None)         # representing the polynimal a * abs(e-mu_dft) + b * abs(e-mu_dft)**2 + c * abs(e-mu_dft)**3
-DnEnergyCoefficients        = (default = None)         # we ALWAYS use the absolute value (no scattering decreaess can be achieved through this option)
+                                                       # Additive energy-dependent terms: valid with polynomial scattering,
+                                                       # ScatteringText and ScatteringFile alike (and in [MuMode]).
+                                                       #   Gamma_nk = Z_nk * [ Gamma0 + sum_j e_j |w_nk|^j
+                                                       #                       + A (w_nk^2 + (pi kB T)^2) + g(T) D(w_nk) ]
+                                                       # Gamma0: rate of the chosen mode; all terms are multiplied by Z.
+EnergyReference             = (default = bare)         # bare:     w_nk = e_nk - mu0 (bare band energy; mu0: charge-neutral
+                                                       #           mu of the bands, after Bandgap / ElectronOccupation)
+                                                       # physical: w_nk = Z_nk (e_nk + s_nk - mu(T)) (quasi-particle energy,
+                                                       #           band shift s from a ScatteringFile); D is Z-weighted.
+                                                       #           With FermiOccupation = F, mu and Gamma are iterated
+                                                       #           to self-consistency.
+EnergyCoefficients          = (default = None)         # e_0 e_1 e_2 ...: sum_j e_j |w_nk|^j, powers starting at 0 [eV^(1-j)]
+UpEnergyCoefficients        = (default = None)         # spin-resolved alternative (give both Up and Dn)
+DnEnergyCoefficients        = (default = None)         # e.g. Fermi-liquid omega^2 term: EnergyCoefficients = 0 0 b
+FermiLiquid                 = (default = None)         # A [1/eV], one value or one per spin: A (w_nk^2 + (pi kB T)^2)
+ScatteringDOS               = (default = None)         # g_0 g_1 ...: g(T) D(w_nk), g(T) = sum_i g_i T^i [eV^2 K^-i]
+UpScatteringDOS             = (default = None)         # spin-resolved alternative (give both Up and Dn)
+DnScatteringDOS             = (default = None)         # D: density of states per eV, cell and spin channel, broadened
+ScatteringDOSBroadening     = (default = from k-mesh)  # eta [eV]; default: median energy step |v.dk| between neighbouring
+                                                       # k-points of the states near mu0 (printed); fallback: band width /
+                                                       # k-points per direction. Grid spacing eta/16.
+ScatteringDOSKernel         = (default = lorentzian)   # lorentzian (half width eta, tails cut at 100 eta) or
+                                                       # gaussian (standard deviation eta, cut at 6 eta)
 
 
 ________________________________________________________________________________
@@ -134,6 +153,10 @@ MuAbsolute          = (default = F)                    # F: mupoints relative to
 QuasiParticleWeight = (default = None)                 # as many numbers as spins
 ScatteringRate      = (default = None)                 # as many numbers as spins
 
+                                                       # additive energy-dependent terms as in [TempMode][[Scattering]]:
+                                                       # EnergyReference, EnergyCoefficients (Up/Dn), FermiLiquid,
+                                                       # ScatteringDOS (Up/Dn), ScatteringDOSBroadening, ScatteringDOSKernel
+
 ________________________________________________________________________________
 [Debug]
 Debug string here (one line)
@@ -148,3 +171,5 @@ Debug options:
   AlwaysRefine:      No temperature cutoff for Refinement procedure
   SaveRAM:           Load in energy and diagonal optical elements core after core to avoid RAM usage spikes
   KernelsOnly:       No optical elements multiplication. Essentially sets M(B) = 1. Only the first directional element has values then.
+  WriteScattering:   Write Gamma and Z of every state at every step to the output file (.scattering/step/NNNNNN/gamma, zqp),
+                     and with EnergyReference = physical the density of states of ScatteringDOS (.scattering/dos/step/NNNNNN)

@@ -86,6 +86,22 @@ subroutine output_auxiliary(algo, info, pot, temp, kmesh, edisp, sct, imp)
   if (allocated(sct%zqpcoeff)) then
     call hdf5_write_data(ifile, '.scattering/zqpcoeff', sct%zqpcoeff)
   endif
+  ! additive energy-dependent terms (Mscatterm)
+  if (sct%enescaling) then
+    call hdf5_write_data(ifile, '.scattering/enecoeff', sct%enecoeff)
+  endif
+  if (sct%lfermiliquid) then
+    call hdf5_write_data(ifile, '.scattering/fermiliquid', sct%flcoeff)
+  endif
+  if (sct%ldos) then
+    call hdf5_write_data(ifile, '.scattering/doscoeff', sct%doscoeff)
+    call hdf5_write_data(ifile, '.scattering/doseta', sct%doseta)
+    call hdf5_write_data(ifile, '.scattering/doskernel', sct%doskernel)
+  endif
+  if (sct%enescaling .or. sct%lfermiliquid .or. sct%ldos) then
+    call hdf5_write_data(ifile, '.scattering/physicalreference', sct%lphysical)
+    call hdf5_write_data(ifile, '.scattering/mu0', sct%mu0)
+  endif
   if (allocated(sct%gamtext)) then
     call hdf5_write_data(ifile, '.scattering/gamtext', sct%gamtext)
   endif

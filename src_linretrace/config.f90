@@ -285,7 +285,7 @@ subroutine read_config(algo, edisp, sct, temp, pot, imp)
     endif
 
     !--------------------------------------------------------------------------------
-    allocate(dictionary(10))
+    allocate(dictionary(20))
     dictionary(1)  = 'ScatteringFile'
     dictionary(2)  = 'ScatteringOffset'
     dictionary(3)  = 'Temperature'
@@ -296,6 +296,16 @@ subroutine read_config(algo, edisp, sct, temp, pot, imp)
     dictionary(8)  = 'MuAbsolute'
     dictionary(9)  = 'ScatteringRate'
     dictionary(10) = 'QuasiParticleWeight'
+    dictionary(11) = 'EnergyCoefficients'
+    dictionary(12) = 'UpEnergyCoefficients'
+    dictionary(13) = 'DnEnergyCoefficients'
+    dictionary(14) = 'ScatteringDOS'
+    dictionary(15) = 'UpScatteringDOS'
+    dictionary(16) = 'DnScatteringDOS'
+    dictionary(17) = 'ScatteringDOSBroadening'
+    dictionary(18) = 'ScatteringDOSKernel'
+    dictionary(19) = 'FermiLiquid'
+    dictionary(20) = 'EnergyReference'
     call spell_check(subsearch_start,subsearch_end, '[MuMode] [[Scattering]]', dictionary, er, erstr)
     deallocate(dictionary)
     if (er /= 0) call stop_with_message(stdout, erstr)
@@ -353,6 +363,9 @@ subroutine read_config(algo, edisp, sct, temp, pot, imp)
 
       edisp%lBandShift = .false. ! only with scattering HDF5 File where we have full control
     endif
+
+    ! additive energy-dependent terms: every scattering mode
+    call read_additive_scattering(sct, subsearch_start, subsearch_end, '[MuMode][[Scattering]]')
   endif
 
   ! TEMP MODE CONFIGURATION
@@ -453,7 +466,7 @@ subroutine read_config(algo, edisp, sct, temp, pot, imp)
     endif
 
     !--------------------------------------------------------------------------------
-    allocate(dictionary(16))
+    allocate(dictionary(23))
     dictionary(1) = 'ScatteringFile'
     dictionary(2) = 'ScatteringText'
     dictionary(3) = 'ScatteringOffset'
@@ -470,6 +483,13 @@ subroutine read_config(algo, edisp, sct, temp, pot, imp)
     dictionary(14)= 'EnergyCoefficients'
     dictionary(15)= 'UpEnergyCoefficients'
     dictionary(16)= 'DnEnergyCoefficients'
+    dictionary(17)= 'ScatteringDOS'
+    dictionary(18)= 'UpScatteringDOS'
+    dictionary(19)= 'DnScatteringDOS'
+    dictionary(20)= 'ScatteringDOSBroadening'
+    dictionary(21)= 'ScatteringDOSKernel'
+    dictionary(22)= 'FermiLiquid'
+    dictionary(23)= 'EnergyReference'
     call spell_check(subsearch_start,subsearch_end, '[TempMode] [[Scattering]]', dictionary, er, erstr)
     deallocate(dictionary)
     if (er /= 0) call stop_with_message(stdout, erstr)
@@ -560,7 +580,7 @@ subroutine read_config(algo, edisp, sct, temp, pot, imp)
           if (.not. found) call stop_with_message(stderr, &
                      'No valid Scattering Description found in [TempMode][[Scattering]]')
           if (size(floatntemp) > nmaxshape) then
-            nmaxshape = nshape(1)
+            nmaxshape = size(floatntemp)
           endif
           deallocate(floatntemp)
           ! load them into the allocated array
@@ -595,7 +615,7 @@ subroutine read_config(algo, edisp, sct, temp, pot, imp)
           if (.not. found) call stop_with_message(stderr, &
                      'No valid QuasiParticle Description found in [TempMode][[Scattering]]')
           if (size(floatntemp) > nmaxshape) then
-            nmaxshape = nshape(1)
+            nmaxshape = size(floatntemp)
           endif
           deallocate(floatntemp)
           ! load them into the allocated array
@@ -608,54 +628,11 @@ subroutine read_config(algo, edisp, sct, temp, pot, imp)
           sct%zqpcoeff(:size(floatntemp),2) = floatntemp
           deallocate(floatntemp)
         endif
-        call floatn_find('EnergyCoefficients', floatntemp, search_start, search_end, found)
-        if (found) then
-          allocate(sct%enecoeff(size(floatntemp), 1))
-          sct%enecoeff(:,1) = floatntemp
-          deallocate(floatntemp)
-          call floatn_find('UpEnergyCoefficients', floatntemp, search_start, search_end, found)
-          if (found) call stop_with_message(stderr, &
-                     'EnergyCoefficients and UpEnergyCoefficients found in [TempMode][[Scattering]]')
-          call floatn_find('DnEnergyCoefficients', floatntemp, search_start, search_end, found)
-          if (found) call stop_with_message(stderr, &
-                     'EnergyCoefficients and DnEnergyCoefficients found in [TempMode][[Scattering]]')
-          sct%enescaling = .true.
-        else
-          ! we can have either or, these are optional keywords - just no mixing between Up/Dn and no spin dependence
-          call floatn_find('UpEnergyCoefficients', floatntemp, search_start, search_end, found)
-          nmaxshape = 0
-          if (found) then
-            sct%enescaling = .true.
-            nmaxshape = size(floatntemp)
-            deallocate(floatntemp)
-          endif
-          call floatn_find('DnEnergyCoefficients', floatntemp, search_start, search_end, found)
-          if (found) then
-            sct%enescaling = .true.
-            if (size(floatntemp) > nmaxshape) then
-              sct%enescaling = .true.
-              nmaxshape = nshape(1)
-              deallocate(floatntemp)
-            endif
-          endif
-          if (sct%enescaling) then
-            allocate(sct%enecoeff(nmaxshape, 2))
-            sct%enecoeff = 0.d0
-            call floatn_find('UpEnergyCoefficients', floatntemp, search_start, search_end, found)
-            if (found) then
-              sct%enecoeff(:size(floatntemp),1) = floatntemp
-              deallocate(floatntemp)
-            endif
-            call floatn_find('DnEnergyCoefficients', floatntemp, search_start, search_end, found)
-            if (found) then
-              sct%enecoeff(:size(floatntemp),2) = floatntemp
-              deallocate(floatntemp)
-            endif
-          endif
-        endif
-
       edisp%lBandShift = .false. ! only with scattering HDF5 File where we have full control
     endif
+
+    ! additive energy-dependent terms: every scattering mode
+    call read_additive_scattering(sct, subsearch_start, subsearch_end, '[TempMode][[Scattering]]')
 
     if (algo%lImpurities) then
       call subgroup_find('[[Impurities]]', search_start, search_end, subsearch_start, subsearch_end)
@@ -855,5 +832,110 @@ subroutine check_files(algo)
   endif
 
 end subroutine check_files
+
+
+! coefficient list given as <key> (all spins) or as Up<key> / Dn<key>
+! returns coeff(ncoeff, 1) or coeff(ncoeff, 2); the shorter of Up / Dn is
+! padded with zeros; mixing <key> with Up/Dn<key> is refused
+subroutine find_spin_coefficients(key, coeff, found, istart, iend, group)
+  implicit none
+  character(len=*), intent(in)        :: key, group
+  real(8), allocatable, intent(inout) :: coeff(:,:)
+  logical, intent(out)                :: found
+  integer, intent(in)                 :: istart, iend
+
+  real(8), allocatable :: tmp(:), up(:), dn(:)
+  logical :: fup, fdn
+
+  call floatn_find(key, tmp, istart, iend, found)
+  call floatn_find('Up'//key, up, istart, iend, fup)
+  call floatn_find('Dn'//key, dn, istart, iend, fdn)
+  if (found .and. (fup .or. fdn)) then
+    call stop_with_message(stderr, key//' and Up/Dn'//key//' found in '//group)
+  endif
+  if (found) then
+    allocate(coeff(size(tmp),1))
+    coeff(:,1) = tmp
+  else if (fup .or. fdn) then
+    if (.not. (fup .and. fdn)) then
+      call stop_with_message(stderr, 'Up'//key//' and Dn'//key//' must be given together in '//group)
+    endif
+    allocate(coeff(max(size(up),size(dn)),2))
+    coeff = 0.d0
+    coeff(:size(up),1) = up
+    coeff(:size(dn),2) = dn
+    found = .true.
+  endif
+  if (allocated(tmp)) deallocate(tmp)
+  if (allocated(up))  deallocate(up)
+  if (allocated(dn))  deallocate(dn)
+end subroutine find_spin_coefficients
+
+! additive energy-dependent scattering terms, valid in every scattering mode
+! of [TempMode] and [MuMode]: EnergyCoefficients, FermiLiquid, ScatteringDOS
+subroutine read_additive_scattering(sct, istart, iend, group)
+  implicit none
+  type(scattering), intent(inout) :: sct
+  integer, intent(in)             :: istart, iend
+  character(len=*), intent(in)    :: group
+
+  logical :: found
+  real(8), allocatable :: tmp(:)
+  character(len=256) :: str
+
+  call find_spin_coefficients('EnergyCoefficients', sct%enecoeff, sct%enescaling, istart, iend, group)
+
+  call floatn_find('FermiLiquid', tmp, istart, iend, found)
+  if (found) then
+    if (size(tmp) < 1 .or. size(tmp) > 2) then
+      call stop_with_message(stderr, 'FermiLiquid in '//group//' must have 1 or 2 (spin) elements')
+    endif
+    allocate(sct%flcoeff(1,size(tmp)))
+    sct%flcoeff(1,:) = tmp
+    sct%lfermiliquid = .true.
+    deallocate(tmp)
+  endif
+
+  call find_spin_coefficients('ScatteringDOS', sct%doscoeff, sct%ldos, istart, iend, group)
+  if (sct%ldos) then
+    call float_find('ScatteringDOSBroadening', sct%doseta, istart, iend, found)
+    if (found) then
+      if (sct%doseta <= 0.d0) then
+        call stop_with_message(stderr, 'ScatteringDOSBroadening in '//group//' must be positive')
+      endif
+    else
+      sct%ldoseta_default = .true.
+    endif
+    str = 'lorentzian'
+    call string_find('ScatteringDOSKernel', str, istart, iend, found)
+    select case (to_lower(trim(adjustl(str))))
+      case ('lorentzian')
+        sct%doskernel = 1
+      case ('gaussian')
+        sct%doskernel = 2
+      case default
+        call stop_with_message(stderr, 'ScatteringDOSKernel in '//group//' must be lorentzian or gaussian')
+    end select
+  else
+    call float_find('ScatteringDOSBroadening', sct%doseta, istart, iend, found)
+    if (found) call stop_with_message(stderr, 'ScatteringDOSBroadening without ScatteringDOS in '//group)
+    call string_find('ScatteringDOSKernel', str, istart, iend, found)
+    if (found) call stop_with_message(stderr, 'ScatteringDOSKernel without ScatteringDOS in '//group)
+  endif
+
+  str = 'bare'
+  call string_find('EnergyReference', str, istart, iend, found)
+  select case (to_lower(trim(adjustl(str))))
+    case ('bare')
+      sct%lphysical = .false.
+    case ('physical')
+      sct%lphysical = .true.
+    case default
+      call stop_with_message(stderr, 'EnergyReference in '//group//' must be bare or physical')
+  end select
+
+  sct%lmudependent = sct%lphysical .and. (sct%enescaling .or. sct%lfermiliquid .or. sct%ldos)
+end subroutine read_additive_scattering
+
 
 end module Mconfig

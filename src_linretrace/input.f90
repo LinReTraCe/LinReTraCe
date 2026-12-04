@@ -199,26 +199,12 @@ subroutine read_preproc_energy(algo, kmesh, edisp, sct, pot, imp)
       endif
     endif
 
-    if (sct%enescaling) then
-      if (edisp%ispin==1 .and. size(sct%enecoeff,dim=2)==2) then
-        call stop_with_message(stderr, 'Error: Provided Energy Coefficients do not match system (one spin type)')
-      endif
-      if (edisp%ispin==2 .and. size(sct%enecoeff,dim=2)==1) then
-        ! increase the spin axis by one
-        n2shape = shape(sct%enecoeff)
-        allocate(drank2arr(n2shape(1),n2shape(2)))
-        drank2arr(:,:) = sct%enecoeff
-        deallocate(sct%enecoeff)
-        allocate(sct%enecoeff(n2shape(1),2))
-        sct%enecoeff(:,1) = drank2arr(:,1)
-        sct%enecoeff(:,2) = drank2arr(:,1)
-        deallocate(drank2arr)
-      endif
-      if (edisp%ispin==1 .and. size(sct%enecoeff,dim=2)==2) then
-        call stop_with_message(stderr, 'Error: Provided Energy Coefficients do not match system (one spin type)')
-      endif
-    endif
   endif
+
+  ! additive energy-dependent terms (every scattering mode): spin consistency
+  if (sct%enescaling)   call spread_spin(sct%enecoeff, edisp%ispin, 'Energy Coefficients')
+  if (sct%ldos)         call spread_spin(sct%doscoeff, edisp%ispin, 'ScatteringDOS Coefficients')
+  if (sct%lfermiliquid) call spread_spin(sct%flcoeff,  edisp%ispin, 'FermiLiquid')
 
   ! check for Bandgap inconsistency
   if (algo%lScissors) then
@@ -240,6 +226,15 @@ subroutine read_preproc_energy(algo, kmesh, edisp, sct, pot, imp)
   call hdf5_read_data(ifile, "/.unitcell/volume", kmesh%vol)
   call hdf5_read_data(ifile, "/.unitcell/ndim",   kmesh%ndim)
   call hdf5_read_data(ifile, "/.unitcell/dims",   kmesh%dims)
+  ! reciprocal lattice: only needed for the default broadening of ScatteringDOS
+  if (hdf5_dataset_exists(ifile, "/.unitcell/kvec")) then
+    call hdf5_read_data(ifile, "/.unitcell/kvec", drank2arr)
+    if (size(drank2arr,1) == 3 .and. size(drank2arr,2) == 3) then
+      kmesh%kvec = transpose(drank2arr) ! file rows (C order) -> kvec(i,:) = b_i
+      kmesh%lkvec = .true.
+    endif
+    deallocate(drank2arr)
+  endif
 
   ! transform the densities ( doping / impurities ) from cm-3 to electrons
   if (.not. algo%lNominalDoping) then
@@ -1038,5 +1033,27 @@ logical function same_temperature(t1, t2)
   real(8), intent(in) :: t1, t2
   same_temperature = abs(t1 - t2) <= 1d-6 * max(1.d0, abs(t2))
 end function same_temperature
+
+! coefficients given for all spins -> copy onto both spins of a spin-polarised
+! system; spin-resolved coefficients for an unpolarised system -> error
+subroutine spread_spin(coeff, ispin, name)
+  implicit none
+  real(8), allocatable, intent(inout) :: coeff(:,:)
+  integer, intent(in)                 :: ispin
+  character(len=*), intent(in)        :: name
+  real(8), allocatable :: tmp(:,:)
+
+  if (ispin == 2 .and. size(coeff,2) == 1) then
+    allocate(tmp(size(coeff,1),1))
+    tmp = coeff
+    deallocate(coeff)
+    allocate(coeff(size(tmp,1),2))
+    coeff(:,1) = tmp(:,1)
+    coeff(:,2) = tmp(:,1)
+    deallocate(tmp)
+  else if (ispin == 1 .and. size(coeff,2) == 2) then
+    call stop_with_message(stderr, 'Error: Provided '//name//' do not match system (one spin type)')
+  endif
+end subroutine spread_spin
 
 end module Minput

@@ -74,6 +74,8 @@ module Mtypes
     integer               :: ndim
     logical, allocatable  :: dims(:)
     logical               :: irreducible
+    logical               :: lkvec = .false. ! reciprocal lattice available
+    real(8)               :: kvec(3,3)       ! reciprocal lattice vectors (rows, 1/Angstrom, with 2 pi)
   end type
 
   ! energy dispersion and derived quantities
@@ -226,6 +228,26 @@ module Mtypes
     real(8)              :: gamimp   ! additional additivie impurity term
 
     logical              :: enescaling
+
+    ! additive energy-dependent terms (all scattering modes), see Mscatterm:
+    !   Gamma_nk += Z_nk * [ sum_j enecoeff_j |w_nk|^j + A (w_nk^2 + (pi kB T)^2) + g(T) D(w_nk) ]
+    ! with w_nk = e_nk - mu0 (bare) or Z_nk (e_nk + s_nk - mu) (physical)
+    logical              :: lphysical = .false.   ! EnergyReference = physical
+    logical              :: lfermiliquid = .false.
+    real(8), allocatable :: flcoeff(:,:)          ! (1, spin) Fermi-liquid prefactor A [1/eV]
+    logical              :: ldos = .false.        ! scattering proportional to the density of states
+    real(8), allocatable :: doscoeff(:,:)         ! coeff, spin -- g(T) = sum_i g_i T^i [eV^2 K^-i]
+    real(8)              :: doseta = 0.d0         ! broadening [eV]
+    logical              :: ldoseta_default = .false.
+    character(len=128)   :: doseta_origin = ''    ! how the default broadening was obtained
+    integer              :: doskernel = 1         ! 1: Lorentzian, 2: Gaussian
+    real(8)              :: mu0 = 0.d0            ! reference chemical potential of EnergyReference = bare
+    logical              :: lmudependent = .false.! some term depends on mu (physical reference)
+    integer              :: dos_n = 0             ! DOS grid: points, origin, spacing
+    real(8)              :: dos_emin = 0.d0
+    real(8)              :: dos_de = 0.d0
+    real(8), allocatable :: dos_grid(:,:)         ! (dos_n, spin) states / eV / cell / spin
+    real(8), allocatable :: gam_base(:,:,:)       ! Gamma before the mu-dependent terms (nband, ik, ispin)
   end type
 
   type response_dp

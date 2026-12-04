@@ -20,7 +20,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-12-04 (patch scat-05).
+Last updated: 2026-12-04 (patch scat-06).
 
 ---
 
@@ -1926,6 +1926,21 @@ New in the same patch: `[TempMode] MuFromScatteringFile = T` takes μ(T) from
 kernel warns if the flag is absent or false (the axis then holds the
 energy-file μ at every temperature). `lepw convert` stores the Fermi energy of
 the EPW run, or `--mu` / `--mu-text`.
+
+### KI-R40 — Up/Dn coefficient lists of different lengths read an uninitialised variable
+
+*Closed by patch scat-06.* With `UpScatteringCoefficients` /
+`DnScatteringCoefficients` (or the QuasiParticle pair) where the Dn list is
+longer, `read_config` sized the array with `nshape(1)`, a variable never set on
+that path: undefined array size, out-of-bounds writes. The
+`EnergyCoefficients` Up/Dn branch in addition kept a temporary allocated, so
+the next read stopped with "already allocated". The coefficient lists are now
+sized by the longer of the two; Up/Dn energy, DOS and Fermi-liquid
+coefficients share one parser (`find_spin_coefficients`).
+
+Also in patch scat-06: `EnergyCoefficients` start at the power 0
+(`e_0 + e_1 |w| + ...`, previously `e_1 |w| + e_2 |w|^2 + ...`) and are valid
+in every scattering mode. The keyword had not been used for published data.
 
 ---
 

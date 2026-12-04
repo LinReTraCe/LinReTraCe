@@ -8,6 +8,7 @@ program main
   use Minput
   use Moutput
   use Mresponse
+  use Mscatterm
   use hdf5_wrapper
   use hdf5
   implicit none
@@ -49,6 +50,11 @@ program main
   real(16):: ndevQ1, ndevQ2
   real(16):: wtestQ, wsumQ
   logical :: lexactweights
+  logical :: lmuloop
+  integer :: imuloop
+  real(8) :: muprev, maxadd
+  real(8), parameter :: mutol_scatterm = 1d-10   ! [eV] self-consistency of mu and Gamma
+  integer, parameter :: nmuloop_scatterm = 50
 
   character(len=128) :: string
   real(8) :: tstart, tfinish, timings(6)
@@ -416,6 +422,12 @@ program main
     doping_contribution = edisp%doping
   endif
 
+  ! additive energy-dependent scattering terms: reference mu, default
+  ! broadening, static (bare) density of states
+  if (scatterm_active(sct)) then
+    call scatterm_setup(edisp, sct, kmesh, pot, temp)
+  endif
+
   if (.not. edisp%lBandShift) then
     deallocate(edisp%band_file)
   endif
@@ -599,6 +611,7 @@ program main
         endif
       endif
     endif
+    call scatterm_print(algo, edisp, sct)
     write(stdout,*)
     write(stdout,*) 'OUTPUT'
     write(stdout,*) '  output-file: ', trim(algo%output_file)
@@ -664,6 +677,7 @@ program main
     call hdf5_create_file(algo%output_file)
     call output_auxiliary(algo, info, pot, temp, kmesh, edisp, sct, imp)
   endif
+  if (sct%ldos .and. .not. sct%lphysical) call scatterm_write_dos(algo, sct, 0)
   deallocate(kmesh%multiplicity)
 
   ! MAIN LOOP
@@ -766,14 +780,25 @@ program main
           call log_master(stdout, 'WARNING: Zqp is bigger than 1 ... truncating to 1')
           sct%zqp(:,:,is) = 1.d0
         endif
-        if (sct%enescaling) then
-          do ig=1,size(sct%enecoeff,dim=1)
-             sct%gam(:,:,is) = sct%gam(:,:,is) + sct%enecoeff(ig,is)*abs(edisp%band(:,:,is)-pot%mu_dft)**(ig)
-          enddo
-        endif
       enddo
       sct%gam = sct%zqp * sct%gam  ! convention we use
     endif
+
+    ! additive energy-dependent terms (Mscatterm), all scattering modes.
+    ! Terms referenced to the bare bands do not depend on mu: add them now,
+    ! before the chemical potential search. Terms referenced to the
+    ! quasi-particle energies need mu: they are added after the search, from
+    ! gam_base. With digamma occupation the search uses Gamma, so mu and
+    ! Gamma are then iterated to self-consistency.
+    if (scatterm_active(sct) .and. .not. sct%lphysical) then
+      call scatterm_add(edisp, sct, kmesh, info%Temp, 0.d0)
+    endif
+    if (sct%lmudependent) then
+      if (.not. allocated(sct%gam_base)) allocate(sct%gam_base(edisp%nband_max, ikstr:ikend, edisp%ispin))
+      sct%gam_base = sct%gam
+    endif
+    lmuloop = sct%lmudependent .and. algo%lTMODE .and. algo%muSearch .and. .not. algo%muFermi
+    imuloop = 0
 
     call cpu_time(tfinish)
     timings(1) = timings(1) + (tfinish - tstart) ! alloc + readin
@@ -789,10 +814,11 @@ program main
 
     ! root finding (mu)
     niitact = 0
+    muloop: do
     if (algo%lTMODE .and. algo%muSearch) then
 
       ! initialize the new chemical potential
-      if (iStep /= iStart) then
+      if (iStep /= iStart .and. imuloop == 0) then
         pot%QMM(iStep) = pot%QMM(iStep-algo%step_dir) ! we initialize it to the value from the previous iteration
       endif
 
@@ -820,6 +846,37 @@ program main
       call cpu_time(tfinish)
       timings(3) = timings(3) + (tfinish - tstart) ! mu search time
       tstart = tfinish
+    endif
+
+    ! self-consistency of mu and the mu-dependent scattering terms
+    ! (digamma occupation only; otherwise a single pass)
+    if (.not. lmuloop) exit muloop
+    if (imuloop > 0) then
+      if (abs(pot%MM(iStep) - muprev) <= mutol_scatterm) exit muloop
+    endif
+    if (imuloop >= nmuloop_scatterm) then
+      write(string,'(A,F12.4,A,ES10.2,A)') 'Warning: T = ', info%Temp, &
+        ' K: mu and Gamma not self-consistent, last change ', abs(pot%MM(iStep) - muprev), ' eV'
+      call log_master(stdout, string)
+      exit muloop
+    endif
+    imuloop = imuloop + 1
+    muprev  = pot%MM(iStep)
+    sct%gam = sct%gam_base
+    call scatterm_add(edisp, sct, kmesh, info%Temp, muprev, maxadd)
+    ! the first search used gam_base: if the terms add nothing, mu stands
+    if (imuloop == 1 .and. maxadd == 0.d0) exit muloop
+    enddo muloop
+
+    ! mu-dependent terms at the final chemical potential (also for fixed mu
+    ! and MuMode, where mu is known in advance)
+    if (sct%lmudependent) then
+      sct%gam = sct%gam_base
+      call scatterm_add(edisp, sct, kmesh, info%Temp, pot%MM(iStep))
+    endif
+    if (algo%ldebug .and. (index(algo%dbgstr,"WriteScattering") .ne. 0)) then
+      call scatterm_write_gamma(algo, edisp, sct, kmesh, iStep)
+      if (sct%ldos .and. sct%lphysical) call scatterm_write_dos(algo, sct, iStep)
     endif
 
     ! after this step the mu stays for the evaluation -> save it

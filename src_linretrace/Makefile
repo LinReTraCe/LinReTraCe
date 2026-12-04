@@ -7,7 +7,7 @@ INSTALL_DIR = ../bin
 DIGAMMA = ./digamma/cern_digamma.a
 OBJECTS = types.o params.o mpi_org.o psi_fast.o \
 				main.o hdf5_wrapper.o input.o output.o fermi.o \
-				auxiliary.o lookup.o config.o response.o root.o
+				auxiliary.o lookup.o config.o response.o root.o scatterm.o
 
 include ../make_include
 
@@ -39,7 +39,8 @@ $(INSTALL_DIR)/$(PROG): $(OBJECTS)
 psi_fast.o: digamma/psi_fast.F90
 	$(FC) $(FFLAGS) $(FPPFLAGS) $(LIBS) -c $< -o $@
 
-main.o: params.o mpi_org.o types.o input.o output.o auxiliary.o config.o response.o root.o hdf5_wrapper.o
+main.o: params.o mpi_org.o types.o input.o output.o auxiliary.o config.o response.o root.o hdf5_wrapper.o scatterm.o
+scatterm.o: params.o mpi_org.o types.o auxiliary.o hdf5_wrapper.o
 auxiliary.o: mpi_org.o
 response.o: mpi_org.o types.o params.o fermi.o psi_fast.o
 root.o: mpi_org.o params.o types.o fermi.o auxiliary.o psi_fast.o
