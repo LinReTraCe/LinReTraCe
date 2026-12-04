@@ -147,7 +147,7 @@ def check_kweights(a, work):
 
 
 def run_failing(binary, text, work, tag):
-    """Run a config that must stop; returns the log text (the kernel exits 0 on errors, KI-20)."""
+    """Run a config that must stop; returns the log text (the kernel exits 0 on errors, KI-18)."""
     cfg = kc.write_config(text, work / 'inputs', work / tag)
     kc.run_config(binary, cfg)
     return cfg.with_suffix('.log').read_text(), (cfg.parent / 'out.hdf5').exists()

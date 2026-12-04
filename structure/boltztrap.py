@@ -278,7 +278,7 @@ class BoltztrapInterpolation(object):
         structure itself (spglib, see DftCalculation._extractASEinformation).
         They were formerly rebuilt here from an interactively confirmed
         space-group number, which gives standard-setting operations that are
-        wrong for e.g. primitive rhombohedral or rotated cells (KI-19) and
+        wrong for e.g. primitive rhombohedral or rotated cells (KI-R32) and
         blocked unattended runs. '''
     if isinstance(self.dftcalc, VaspCalculation) and self.dftcalc.irreducible:
       logger.info('  Space group {}: {} symmetry operations'.format(self.dftcalc.spacegroup,

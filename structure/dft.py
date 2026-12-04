@@ -69,7 +69,7 @@ class DftCalculation(ElectronicStructure, ABC):
         Rotations rebuilt from the space-group number
         (ase.spacegroup.Spacegroup) refer to the conventional cell of the
         standard setting instead and are wrong for e.g. primitive
-        rhombohedral or rotated cells (KNOWN_ISSUES KI-19); they remain only
+        rhombohedral or rotated cells (RESOLVED_ISSUES KI-R32); they remain only
         as a fallback when spglib finds no symmetry. '''
     rotations = None
     try:
@@ -97,7 +97,7 @@ class DftCalculation(ElectronicStructure, ABC):
         raise IOError('Input invalid.')
     if rotations is None:
       logger.warning('  Symmetry operations rebuilt from the space-group number: '
-                     'valid only for cells in the standard setting (KI-19).')
+                     'valid only for cells in the standard setting (KI-R32).')
       rotations = ase.spacegroup.Spacegroup(self.spacegroup).get_rotations()
       self.symop_primitive = False # conventional, needs _computePrimitiveSymmetries
     else:

@@ -1,7 +1,7 @@
 """
 tests/test_dft_symmetry.py
 ==========================
-Symmetry operations of DFT calculations (``structure/dft.py``), KI-19.
+Symmetry operations of DFT calculations (``structure/dft.py``), KI-R32.
 
 The operations are taken from spglib for the cell as given. Every consumer
 applies them to fractional k-points as k' = S^T k (``wannier.py``,

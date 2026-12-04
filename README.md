@@ -8,6 +8,15 @@ The code package provides several interfaces to common electronic structure code
 
 Moreover, we provide an interface to create general tight-binding models, as well as a Python3 interface where source-agnostic data can be supplied via specifically shaped arrays.
 
+## Changes in the develop branch
+
+- **Scattering rates**: energy-dependent terms that add to every scattering mode: a rate proportional to the density of states (`ScatteringDOS`), a Fermi-liquid term (`FermiLiquid`) and a power series in the energy (`EnergyCoefficients`), referenced to the bare or the quasi-particle energies (`EnergyReference`). See [Scattering rates in the config file](#scattering-rates-in-the-config-file).
+- **Chemical potential**: taken from the scattering file with `MuFromScatteringFile`; fixed values from `OldMuText` / `OldMuHdf5` are checked against the temperature grid.
+- **EPW interface** `lepw`: k-point list for EPW, conversion of the electron self-energy into a scattering file with consistency checks, and rate statistics.
+- **Wannier90 interface** `lwann`: spin-orbit and SCDM Wannierisations, `--fermi-energy`, `--wout-centres`, and memory-saving modes for dense meshes (`--bfield-intraonly`, `--no-bfield`).
+- **Accuracy**: exact quad-precision k-point weights for every regular grid, which fixes the chemical potential of gapped systems at low temperature on full-zone meshes.
+- **Tests**: `make test` runs all test groups, including regression and consistency checks of the Fortran kernel ([testsuite/README.md](testsuite/README.md)).
+
 ## Prerequisites
 
 At its core, LinReTraCe is a highly efficient and scalable MPI parallalized Fortran code for the calculation of accurate, artefact-free transport coefficients of, both, realistic electronic structures as well as models and with high precision down to lowest temperatures. All the surrounding interfaces and tools are written in modern Python3.
@@ -58,6 +67,7 @@ HDF5    += -L/opt/hdf5-1.13.1_gcc/lib -lhdf5_fortran -lhdf5hl_fortran
 ```
 The configuration can be checked via `make validate` and the compilation is done with `make linretrace`, creating the `bin` subfolder in which the binary `linretrace` will be moved into.
 An overview of validation, compilation, and testsuite is displayed via `make`. `make test` runs all test groups (validation, Python, Fortran kernel, end-to-end silicon); `make test-list` and [testsuite/README.md](testsuite/README.md) describe how to run them individually.
+Known defects and planned work are listed in [KNOWN_ISSUES.md](KNOWN_ISSUES.md); closed ones, with the evidence, in [RESOLVED_ISSUES.md](RESOLVED_ISSUES.md).
 
 ## Workflow
 ![LinReTraCe workflow](https://github.com/LinReTraCe/LinReTraCe/blob/release/documentation/flowchart.png?raw=true "LinReTraCe workflow")
@@ -316,11 +326,12 @@ Arbitrary (momentum, band, and spin dependent) scattering rates (quasi particle 
 - Insert the linretrace folder into the system path.
 - Reference to correct energy file.
 - Define calculation axis ($\mu$ or $T$-scan). An arbitrary, strictly increasing temperature list, e.g. that of an external self-energy calculation, is set with `defineTemperatureList`.
+- Optionally: the chemical potential at each temperature, e.g. the Fermi level of the self-energy calculation, with `defineChemicalPotentialList`. The kernel uses it with `MuFromScatteringFile = T`.
 - Define scattering rates as numpy array.
 Optionally: Define quasi particle weights and/or band shifts.
 - Execute script to generate LRTC scattering file.
 
-Simplistic temperature dependencies (polynomial) on the other hand can be generated via the config file.
+Simplistic temperature dependencies (polynomial) on the other hand can be generated via the config file, see [below](#scattering-rates-in-the-config-file).
 
 **EPW** electron self-energies are converted with `lepw`. The k-points of the energy file are passed to EPW as `filkf` list, so that EPW evaluates the self-energy on exactly these points:
 
@@ -330,15 +341,50 @@ After the EPW run (`elecselfen = .true.`, `filkf = 'kfine.dat'`, `iverbosity = 1
 
 `lepw convert energy.hdf5 --linewidth 'linewidth.elself.*K' --epw-out epw.out -o scattering.hdf5`
 
-Γ is |Im Σ| (a half-width), converted from meV to eV. The EPW energies are checked against the energy file (`--etol`, default 1 meV) and the k-point coordinates in the EPW output against those of the energy file. States outside the Fermi window `fsthick` get the largest Γ of that temperature (`--filler-scale` to vary it), and Γ is bounded below by `--floor`. `--z` takes the quasi-particle weight of states inside the window from the EPW output (Z = 1 otherwise); values above 1 stop the conversion unless `--z-clip` is given.
+Γ is |Im Σ| (a half-width), converted from meV to eV. The EPW energies are checked against the energy file (`--etol`, default 1 meV) and the k-point coordinates in the EPW output against those of the energy file. States outside the Fermi window `fsthick` get the largest Γ of that temperature (`--filler-scale` to vary it), and Γ is bounded below by `--floor`. `--z` takes the quasi-particle weight of states inside the window from the EPW output (Z = 1 otherwise); values above 1 stop the conversion unless `--z-clip` is given. The Fermi energy of the EPW run is stored as chemical potential of every temperature (`--mu` for another value, `--mu-text` for a table of T and μ); `MuFromScatteringFile = T` makes the kernel use it instead of determining μ itself.
 
 `lepw analyse energy.hdf5 scattering.hdf5 --window -0.1 0 --window 0 0.1 -o stats.dat`
 
 prints, per temperature, the Fermi-surface average of Γ (weight -df/dε at the chemical potential μ(T) of the electron count), separately for states above and below μ, with standard deviation, minimum and maximum; the transport-equivalent constant Γ per direction, which reproduces the Boltzmann conductivity σ_aa of the full rate and is the baseline for comparing the Seebeck coefficient with a constant rate; and k-weighted statistics in energy windows relative to μ(T). States that `lepw convert` filled are excluded. It works for any scattering file on the k-points of the energy file.
 
-A constant rate on top of a scattering file, e.g. for impurity scattering, is set in the configuration file with `ScatteringOffset` (eV); a temperature polynomial with `ScatteringCoefficients`.
+A constant rate on top of a scattering file, e.g. for impurity scattering, is set in the configuration file with `ScatteringOffset` (eV); a temperature polynomial with `ScatteringCoefficients`; energy-dependent terms as described next.
+
+### Scattering rates in the config file
+
+The scattering rate Γ and the quasi-particle weight Z come from one of four sources, set in `[TempMode][[Scattering]]` or `[MuMode][[Scattering]]`:
+
+| Source | Keywords | Dependence |
+|---|---|---|
+| polynomial | `ScatteringCoefficients`, `QuasiParticleCoefficients` | $\Gamma(T) = \sum_i c_i T^i$, $Z(T) = \sum_i z_i T^i$ |
+| text file | `ScatteringText` | any $\Gamma(T)$, $Z(T)$ from a table |
+| scattering file | `ScatteringFile` | per band, k-point and spin; optional band shifts |
+| MuMode | `ScatteringRate`, `QuasiParticleWeight` | constant |
+
+Energy-dependent terms add to any of them:
+
+$$ \Gamma_{n\mathbf{k}} = Z_{n\mathbf{k}} \Big[ \Gamma_0 + \sum_j e_j |\omega_{n\mathbf{k}}|^j + A\big(\omega_{n\mathbf{k}}^2 + (\pi k_B T)^2\big) + g(T)\, D(\omega_{n\mathbf{k}}) \Big] $$
+
+- `EnergyCoefficients = e_0 e_1 e_2 ...`: power series in $|\omega|$, starting at power 0.
+- `FermiLiquid = A` [1/eV]: Fermi-liquid scattering.
+- `ScatteringDOS = g_0 g_1 ...` [eV² K⁻ⁱ]: a rate proportional to the density of states at the energy of the state, as from elastic scattering off point-like impurities in Born approximation ($g$ constant) or electron–phonon scattering above the Debye temperature ($g \propto T$). $g(T) = \sum_i g_i T^i$.
+- `EnergyReference = bare` (default): $\omega_{n\mathbf{k}} = \varepsilon_{n\mathbf{k}} - \mu_0$, with $\mu_0$ the charge-neutral chemical potential of the bands. These terms do not change with temperature through $\mu$.
+- `EnergyReference = physical`: $\omega_{n\mathbf{k}} = Z_{n\mathbf{k}}(\varepsilon_{n\mathbf{k}} + s_{n\mathbf{k}} - \mu(T))$, the quasi-particle energy including band shifts, and the density of states is weighted with Z. With `FermiOccupation = F` the chemical potential depends on Γ, and μ and Γ are iterated to self-consistency.
+
+The density of states is per eV, unit cell and spin channel, broadened with a Lorentzian (default) or Gaussian of width `ScatteringDOSBroadening` (`ScatteringDOSKernel`). Without a width, LinReTraCe derives one from the k-mesh, the typical energy step between neighbouring k-points near $\mu_0$, and prints it. Spin-resolved variants (`UpScatteringDOS`, `DnEnergyCoefficients`, ...) exist for spin-polarised systems. At start-up the formula in use is printed with the active terms only; `[Debug] WriteScattering` writes Γ and Z of every state to the output file.
+
+The chemical potential is determined by charge neutrality unless one of `ConstantMu`, `OldMuText`, `OldMuHdf5` or `MuFromScatteringFile` fixes it (`[TempMode]`, at most one).
+
+Example: phonon-limited rate from a scattering file, plus impurity scattering proportional to the density of states, at the chemical potential of the EPW run:
+```
+[TempMode]
+MuFromScatteringFile = T
+[[Scattering]]
+ScatteringFile  = scattering.hdf5
+ScatteringDOS   = 0.002      # g [eV^2]: Gamma_imp = g D(omega)
+```
+All keywords are described in `documentation/configspec`.
 ### Config File
-LinReTraCe itself is configured via a free format configuration file. `lconfig` provides a minimal starting point through interactive questioning. Its main purpose is to define which quantities should be calculated at which precision in addition to mode-specific sub configurations. The temperature mode, e.g. further supports impurity levels, impurity bands, and homogeneous doping. For a full description see `documentation/configspec`.
+LinReTraCe itself is configured via a free format configuration file. `lconfig` provides a minimal starting point through interactive questioning; it does not cover the energy-dependent scattering terms or the fixed chemical potentials above. Its main purpose is to define which quantities should be calculated at which precision in addition to mode-specific sub configurations. The temperature mode, e.g. further supports impurity levels, impurity bands, and homogeneous doping. For a full description see `documentation/configspec`.
 ### LinReTraCe
 Running your `LinReTraCe` installation is done either via
 `mpirun -np <cores> bin/linretrace config.lrtc`
