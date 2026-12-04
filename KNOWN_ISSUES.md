@@ -21,7 +21,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-12-04 (patch scat-12).
+Last updated: 2026-12-04 (patch scat-13).
 
 ---
 
@@ -209,98 +209,6 @@ number of per-k-point datasets and removes the largest of them (see PERF-R3).
 **If it is ever revisited.** A backwards-compatible route exists: write the
 batched dataset *in addition*, mark it with an attribute, and have the reader
 prefer it when present. Old files keep working, new files are fast.
-
----
-
-### KI-03 — `lwann` cannot write an irreducible mesh without Wien2k files
-
-| | |
-|---|---|
-| Severity | low (missing feature; no wrong results) |
-| Confidence | confirmed (code reading; prototype measurements below) |
-| Location | `lwann` (CLI), `structure/wannier.py:readData`, `expandKmesh`; cf. `structure/tb.py:_setupKmesh` |
-| Related | KI-14 (symmetry of the Wannier Hamiltonian), KI-12, KI-24 |
-
-**What exists.** The irreducible machinery of `lwann` is complete:
-`computeHamiltonian` expands every irreducible point into its star
-(`k_red = P^T k_irr`, same convention as `ltb`), diagonalises all star members,
-takes the energies from the representative and group-averages `moments` and
-`momentsBfield`. `lwann refine` inherits it through `.unitcell/symop`.
-
-**What is missing.** The point-group operations. They come only from
-`case.struct` on the `--wien2k` path (`_readWien2kStruct`, mesh from
-`case.klist`). The normal path (`--kmesh` or the `case.nnkp` mesh) is always
-reducible with `nsym = 1`. Neither `lwann` nor `lepw` calls spglib;
-`ltb` (`_setupKmesh`) and `structure/dft.py` do.
-
-The `raise IOError('Irreducible momentum grids not implemented')` in
-`readData` is not the obstacle. It tests the `case.nnkp` mesh, and Wannier90
-always writes the full Monkhorst–Pack grid there, so it can only fire on a
-malformed file.
-
-**Benefit of a fix.** `lwann` itself saves nothing: the star branch
-diagonalises every star member. The saving is downstream, by about `nsym`
-(48 for Si: 29 instead of 512 points at 8³): size of the energy file, run time
-of the kernel, and the number of k-points handed to EPW (`lepw kpoints`) or
-evaluated for DMFT self-energies.
-
-**Limitation: the Wannier Hamiltonian is not exactly symmetric.** The
-reduction assumes `E_n(Sk) = E_n(k)`. Interpolated Wannier bands satisfy this
-on the Wannier90 mesh but not in between (KI-14). Prototype on the Si tutorial
-(Wannier90 v4.0.4, `tutorial03`, 4×4×4 Wannier90 mesh, spglib on `.win`,
-existing `setCustomKmesh(..., symop)` path):
-
-| `case_hr.dat` | max star spread of E, 16³ | Fermi-window `Σ w f' v²`, irreducible vs. full mesh |
-|---|---|---|
-| plain (`lwann` default) | 0.67 eV | 5–9 % |
-| `use_ws_distance` + `write_ndegen_applied` | 0.25 eV | 3 % |
-| on the 4×4×4 Wannier90 mesh points only | 1.6 meV | — |
-
-This is a tutorial-quality Wannierisation (coarse mesh, 50 iterations).
-Production runs are better, and symmetry-adapted Wannier functions
-(`site_symmetry = .true.`, Quantum ESPRESSO only) make the Hamiltonian
-symmetric by construction. The irreducible route must therefore stay opt-in
-and must measure the symmetry breaking on every run.
-
-**Scope of a fix.**
-
-1. *Structure from `case.win`.* Parse `unit_cell_cart` (optional `bohr`/`ang`
-   line) and `atoms_frac` / `atoms_cart` case-insensitively, with `!`/`#`
-   comments and `=`/`:`/blank separators (fixes KI-24 on the way). Species are
-   the labels mapped to integers, not atomic numbers, so `Fe1`/`Fe2` stay
-   distinct (needed for collinear antiferromagnets). Fallback: the atom table of
-   `case.wout` (lower-case labels since Wannier90 v4). Check the lattice against
-   `real_lattice` of `case.nnkp`.
-2. *One spglib helper for `ltb` and `lwann`.* Move the spglib block of
-   `tb.py:_setupKmesh` (irreducible mesh, rotation filter for inactive
-   dimensions, de-duplication, truncation of non-standard cells) and
-   `Model._canonicalizeIrreducibleKpoints` into a shared function. `ltb`
-   output must stay bitwise identical. Copying instead avoids touching `ltb`
-   at the price of two versions.
-3. *CLI.* `lwann --irreducible` (with `--kmesh`, or on the `case.nnkp` mesh),
-   exclusive with `--wien2k`. Sets `irreducible = True`, `multiplicity`,
-   `weights`, `symop`; the star branch does the rest. Default unchanged
-   (reducible). Replace the dead `raise` with a message that `case.nnkp` must
-   hold a full grid.
-4. *Symmetry diagnostic (closes KI-14 for this path).* The star branch already
-   holds `E_n(Sk)` for every star member (`red_ek`). Report the maximum and the
-   weight-averaged star spread; stop above a tolerance (`--sym-tol`, default of
-   order 10 meV) with a pointer to the reducible mesh, `use_ws_distance` +
-   `write_ndegen_applied` (KI-19), or a denser Wannier90 mesh. The same check
-   catches magnetic or hand-built Hamiltonians whose symmetry is lower than the
-   structure's.
-5. *`lepw kpoints`.* Write the k-point weights from `.kmesh/weights`
-   (normalised to 1) instead of `1/nk`, so that EPW's fine-grid Fermi level is
-   right for an irreducible energy file.
-6. *Tests.* Synthetic symmetric Wannier set (cubic and hexagonal): irreducible
-   equals reducible to machine precision for the BZ sums of `energies`,
-   `momentsDiagonal` and `moments`; a symmetry-broken copy must trip the
-   diagnostic; `ltb` regression after step 2; `.win` parser cases (KI-24);
-   `lepw kpoints` weights.
-
-Spin-orbit coupling without magnetism needs nothing extra. Time reversal is
-used for the folding as in `ltb` (`is_time_reversal = True`); for magnetic
-spin-orbit runs the diagnostic of step 4 is the safeguard.
 
 ---
 
@@ -713,50 +621,6 @@ cheap to evaluate — it does not pay the per-k-point read penalty of KI-02.
 
 ---
 
-### KI-14 — `lwann` has no check that the Hamiltonian respects the cell symmetry
-
-| | |
-|---|---|
-| Severity | medium (irreducible Wannier meshes only: `--wien2k`, and KI-03 once fixed) |
-| Confidence | confirmed: no check in the code; symmetry breaking measured on Wannier90 output (KI-03); the ltb analogue is confirmed by reproducer |
-| Location | `structure/wannier.py`; cf. `structure/tb.py:_checkSymmetriesTightbinding` |
-
-`ltb` verifies that the intra-orbital hoppings map onto themselves under the
-point group spglib derives from the *structure*, and since patch 21 it raises
-rather than warns when they do not (see KI-R17). `lwann` has no equivalent
-check.
-
-Genuine Wannier90 output is not exempt. Maximally localised Wannier functions
-are not symmetry-adapted in general, and the interpolated bands are symmetric
-only on the Wannier90 mesh. On the Si tutorial (4×4×4 Wannier90 mesh) the
-star spread `max |E_n(Sk) - E_n(k)|` between mesh points is 0.25 eV with the
-Wigner–Seitz correction and 0.67 eV without it; Fermi-window sums of `v²` on an
-irreducible mesh differ from the full mesh by 3–9 % (numbers in KI-03). Further
-hazards are a hand-assembled or edited `_hr.dat`, a model written in Wannier
-format, or a magnetic system whose labels in the structure do not distinguish
-the sublattices. The irreducible reduction then folds k-points onto a star the
-band structure does not possess. On the ltb side the same situation produced a
-32% error in `L11` on a test model before the check was escalated.
-
-Today this reaches `lwann` only through `--wien2k` and `lwann refine` of such a
-file. The scope of KI-03 includes the check below for the irreducible path,
-where it costs nothing.
-
-A hopping-pattern check like ltb's needs the orbital representation matrices
-`D(g)`, which are real work for p/d manifolds. A cheaper representation-free
-alternative is to sample a few hundred k-points and compare the *sorted*
-eigenvalue spectrum at `k` and `g.k`: gauge-invariant, independent of orbital
-count, and it tests exactly the property the reduction relies on,
-`E_n(g k) = E_n(k)`. Cost scales as `norb^3`, so it would be reasonable as a
-default up to a few orbitals and opt-in above. The same sampling could check
-`M(g k) = g M(k) g^T` for the star average at negligible extra cost.
-
-Partial mitigation exists: `structure/meshrefine.py:axis_anisotropy` warns when
-symmetrising the measured axis anisotropy changes it by more than 10%, which is
-the symptom of a stored point group that overstates the Hamiltonian's.
-
----
-
 ### KI-15 — Generalised Peierls correction uses projection centres, not Wannier centres
 
 | | |
@@ -790,6 +654,12 @@ to 2e-13. Two arguments for switching the default to the final centres when
 `case_hr.dat` describes, and Wannier90's Wigner–Seitz correction
 (`use_ws_distance`, KI-19) chooses its lattice shifts with the same final
 centres.
+
+**Decision (2026-12-04): the default stays.** The projection centres are the
+atomic positions, which is the clean reference for interfaces that place
+orbitals on atoms (disorder configurations), and converged centres can be off
+for poorly localised functions. Open: a warning when a final centre is far
+from its projection centre, pointing to `--wout-centres`.
 
 Beyond the Peierls form: `case_r.dat` (`write_rmn`) holds the full position
 matrix elements, and since Wannier90 v4.0.3 `transl_inv_full` writes them
@@ -992,32 +862,6 @@ for a band level; fractional ionisation, with the degeneracy factor of
 `gfermi_T0`, for an impurity level). An alternative for digamma occupation is
 to broaden impurity levels like the bands, which would need a width for them.
 Test against the finite-T limit, as above.
-
----
-
-### KI-24 — `case.win` parser: `fermi_energy` read wrongly or not at all
-
-| | |
-|---|---|
-| Severity | medium (silently wrong electron count when `--charge` is not given) |
-| Confidence | confirmed (reproduced 2026-12-04) |
-| Location | `structure/wannier.py:_readWin` |
-
-`_readWin` takes the first line that starts with `fermi_energy` and converts
-its last token. Wannier90 keywords are case-insensitive, accept `=`, `:` or
-blanks as separator, and allow `!`/`#` comments. Observed:
-
-| line in `case.win` | result |
-|---|---|
-| `fermi_energy=6.2` | `ValueError`, `lwann` stops |
-| `fermi_energy = 6.2 ! eV` | `ValueError`, `lwann` stops |
-| `Fermi_Energy = 6.2` | not found; 0 eV assumed with a log message |
-| `fermi_energy_min = 0.0` before `fermi_energy = 6.2` | 0.0 eV used, no warning |
-
-The last case is the harmful one: `fermi_energy_min/max/step` are postw90
-keywords and sit naturally next to `fermi_energy`. Fix: a small `case.win`
-reader (keyword regex, comment stripping, blocks), shared with the structure
-parser of KI-03. Test: the four lines above.
 
 ---
 

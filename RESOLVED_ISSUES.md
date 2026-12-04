@@ -5,7 +5,7 @@ been closed, with the patch that closed them and the evidence. Kept for
 provenance: the numbers `KI-Rnn` and `PERF-Rnn` are permanent and cited in
 tests and code comments. New entries get the next free number.
 
-Last updated: 2026-12-04 (patch scat-11).
+Last updated: 2026-12-04 (patch scat-13).
 
 ---
 
@@ -1071,6 +1071,80 @@ variants. The digamma variants keep it: they are smooth at T = 0 for Γ > 0.
 T = 0 equal those at 1 K to 1e-17, the total energy equals the linear
 extrapolation from 1 and 2 K to 4e-13 eV, for the metal and the doped
 semiconductor. Other outputs are bitwise unchanged.
+
+---
+
+### KI-R44 — `lwann` could not write an irreducible mesh without Wien2k files (was KI-03)
+
+*Closed by patch scat-13.* Severity low (missing feature). The star expansion
+of `computeHamiltonian` existed, but the point-group operations came only from
+`case.struct` (`--wien2k`); the normal path was always reducible.
+
+`lwann --irreducible` (with `--kmesh`, or on the `case.nnkp` mesh) now derives
+them with spglib. The structure is read from `unit_cell_cart` and
+`atoms_frac` / `atoms_cart` of `case.win`, else from the atom table of
+`case.wout`; atom labels, not atomic numbers, define the species, so `Fe1` and
+`Fe2` stay distinct. The lattice of `case.win` must agree with `case.nnkp`.
+The spglib block of `ltb` moved to `structure/irreducible.py` and serves both
+programs; `ltb` output is bitwise unchanged (ten templates and a kernel
+test model compared) and `lwann` produces the same k-points and
+multiplicities as `ltb`. A grid that is not invariant under the point group,
+or a non-standardised cell, is refused. `lepw kpoints` now writes the k-point
+weights of the energy file instead of `1/nk`, which matters for EPW's
+fine-grid Fermi level on an irreducible mesh. `--irreducible` is not combined
+with `--dmft` or `--disorder` (untested).
+
+The reduction saves nothing inside `lwann` (every star member is
+diagonalised); the gain is the size of the energy file, the kernel run time and
+the number of k-points for EPW or DMFT, up to the number of operations.
+
+Test: `testsuite/tests/test_lwann_irreducible.py` (fcc and graphene exported
+to Wannier90 format: Brillouin-zone sums of energies, `momentsDiagonal` and
+the band-traced `moments` equal the reducible run to machine precision; grid refusal;
+`lepw kpoints` weights).
+
+---
+
+### KI-R45 — `lwann` had no check that the Hamiltonian respects the cell symmetry (was KI-14)
+
+*Closed by patch scat-13.* Severity medium (irreducible Wannier meshes). The
+reduction assumes `E_n(Sk) = E_n(k)`. Interpolated Wannier bands satisfy this
+on the Wannier90 k-mesh only: on the Si tutorial of Wannier90 v4.0.4 (4×4×4)
+the deviation between mesh points reaches 0.67 eV with the plain `case_hr.dat`
+and 0.25 eV with the Wigner–Seitz correction, unchanged by converging the
+Wannierisation; Fermi-window sums of `v²` on an irreducible mesh then differ
+from the full mesh by 3–9 %. Hand-built or magnetic Hamiltonians can have a
+lower symmetry than the structure as well.
+
+The symmetrising branch already diagonalises every star member; it now
+records `max_S |E_n(Sk) - E_n(k)|` per k-point and band. `outputData` reports
+the largest value for states within `--sym-window` (default 1 eV) of the
+Fermi level and stops above `--sym-tol` (default 10 meV) on every symmetrised
+mesh (`--irreducible`, `--wien2k`, `lwann refine` of a wedge). The message
+lists the remedies in order of impact: a denser Wannier90 k-mesh, with the
+largest hopping at the edge of the Wannier90 supercell as indicator;
+`use_ws_distance` with `write_ndegen_applied` (omitted when `case_wsvec.dat`
+shows both); a frozen window covering the transport range; symmetry-adapted
+Wannier functions. `--check-symmetry [N]` samples N random k-points and their
+stars on any mesh and warns. `--sym-tol inf` disables the stop.
+
+Test: `testsuite/tests/test_lwann_irreducible.py` (graphene with one hopping
+changed: stop, override, warning on the reducible mesh; symmetric models
+pass silently).
+
+---
+
+### KI-R46 — `case.win` parser read `fermi_energy` wrongly or not at all (was KI-24)
+
+*Closed by patch scat-13.* Severity medium (silently wrong electron count
+without `--charge`). `_readWin` took the first line starting with
+`fermi_energy` and converted its last token: `fermi_energy=6.2` and trailing
+comments stopped `lwann`, `Fermi_Energy` was not found, and a preceding
+`fermi_energy_min` (postw90) was used as the Fermi level without warning.
+`structure/w90input.py` now reads `case.win` with the Wannier90 syntax:
+case-insensitive keywords, `=`, `:` or blanks as separator, `!` and `#`
+comments, blocks, Fortran `d` exponents. Test: the cases above in
+`testsuite/tests/test_lwann_irreducible.py`.
 
 ---
 

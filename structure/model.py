@@ -21,6 +21,7 @@ else:
 
 import structure.symmetries.C1
 from   structure.es import ElectronicStructure
+from   structure.irreducible import canonicalizeKpoints
 
 class Model(ElectronicStructure, ABC):
   '''
@@ -78,27 +79,7 @@ class Model(ElectronicStructure, ABC):
     skipped; the identity always survives, so at minimum every
     representative is folded into the primitive cell.
     '''
-    kgrid = np.asarray(kgrid, dtype=int)
-    shift = np.asarray(is_shift, dtype=np.float64) / 2.0
-
-    nmoved = 0
-    for ik in range(self.kpoints.shape[0]):
-      ''' full star of the representative; modulo maps into [0,1) '''
-      images = np.einsum('nji,j->ni', self.symop, self.kpoints[ik,:]) % 1.0
-      ''' integer grid addresses; discard images off the (possibly shifted) grid '''
-      addr   = images * kgrid[None,:].astype(np.float64) - shift[None,:]
-      addr_r = np.rint(addr)
-      ongrid = np.all(np.abs(addr - addr_r) < 1e-6, axis=1)
-      addr_i = addr_r[ongrid,:].astype(int) % kgrid[None,:]
-      ''' lexicographically smallest address (kx first) = first-visit convention '''
-      first  = np.lexsort((addr_i[:,2], addr_i[:,1], addr_i[:,0]))[0]
-      knew   = (addr_i[first,:].astype(np.float64) + shift) / kgrid.astype(np.float64)
-      if not np.allclose(knew, self.kpoints[ik,:]):
-        nmoved += 1
-      self.kpoints[ik,:] = knew
-
-    if nmoved:
-      logger.info('   Canonicalized {} irreducible k-point representative(s) into the primitive reciprocal cell.'.format(nmoved))
+    canonicalizeKpoints(self.kpoints, self.symop, kgrid, is_shift)
 
   @abc.abstractmethod
   def computeData(self):

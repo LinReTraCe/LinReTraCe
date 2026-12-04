@@ -51,15 +51,19 @@ def writeKpoints(energyfile, outname):
     Write the k-points of a LinReTraCe energy file as an EPW filkf list:
     first line '<nk> crystal', then 'kx ky kz weight' in fractional
     coordinates of the reciprocal lattice, in the order of the energy file.
-    Weights are uniform and sum to 1. Returns the number of k-points.
+    Weights are the k-point weights of the energy file (multiplicities for an
+    irreducible mesh), normalised to 1. Returns the number of k-points.
   '''
   scat = FullScattering(energyfile)
   kgrid = np.asarray(scat.getMomentumGrid(), dtype=np.float64)
   nk = kgrid.shape[0]
+  with h5py.File(energyfile, 'r') as h5:
+    weights = np.asarray(h5['.kmesh/weights'][()], dtype=np.float64)
+  weights = weights / weights.sum()
   with open(outname, 'w') as f:
     f.write('{:12d}  crystal\n'.format(nk))
-    for k in kgrid:
-      f.write('{:16.12f} {:16.12f} {:16.12f} {:20.14e}\n'.format(k[0], k[1], k[2], 1.0/nk))
+    for k, w in zip(kgrid, weights):
+      f.write('{:16.12f} {:16.12f} {:16.12f} {:20.14e}\n'.format(k[0], k[1], k[2], w))
   logger.info('Wrote {} k-points to {}'.format(nk, outname))
   return nk
 

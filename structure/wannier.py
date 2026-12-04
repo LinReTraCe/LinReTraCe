@@ -14,6 +14,8 @@ from structure.es        import ElectronicStructure
 from structure.inout     import h5output
 from structure.auxiliary import levicivita
 from structure.units     import bohr2angstrom
+from structure.w90input  import readWin, winLattice, winAtoms, woutAtoms, speciesNumbers
+from structure.irreducible import irreducibleMesh, starsOnGrid, pointGroup
 
 import numpy as np
 
@@ -60,6 +62,10 @@ class Wannier90Calculation(DftCalculation):
     self.opticdiag  = True
     self.bopticdiag = True
     self.customMesh = False
+
+    ''' symmetry check of the interpolated bands (_checkStarSpread) [eV] '''
+    self.symtol    = 0.01
+    self.symwindow = 1.0
 
     ''' define the usual spin resolved arrays '''
     self.energies        = []
@@ -111,7 +117,9 @@ class Wannier90Calculation(DftCalculation):
     logger.info("   Momentum Shift: {}".format(self.kshift))
 
     if not (self.nkx*self.nky*self.nkz == self.nkp):
-      raise IOError('Irreducible momentum grids not implemented')
+      raise IOError('{}: the kpoints block must hold the full Monkhorst-Pack grid '
+                    '({} points found, {} x {} x {} expected).'.format(
+                    self.fnnkp, self.nkp, self.nkx, self.nky, self.nkz))
 
     self._defineDimensions()
     logger.info("   Number of dimensions: {}".format(self.ndim))
@@ -226,6 +234,179 @@ class Wannier90Calculation(DftCalculation):
 
     self.multiplicity = np.ones((self.nkp,), dtype=int)
     self.weights = self.multiplicity * self.weightsum / (self.nkx*self.nky*self.nkz)
+
+  def _readStructure(self):
+    '''
+      Atomic structure for spglib: lattice from case.nnkp (the lattice of
+      case_hr.dat), atoms from atoms_frac / atoms_cart of case.win, else from
+      the atom table of case.wout.  unit_cell_cart, if present, must agree
+      with case.nnkp.
+    '''
+    if hasattr(self, 'atomnumbers'):
+      return
+    lattice = np.asarray(self.rvec, dtype=np.float64)
+    winlat  = winLattice(self.winblocks)
+    if winlat is not None:
+      if not np.allclose(winlat, lattice, rtol=0, atol=1e-4*np.abs(lattice).max()):
+        raise IOError('unit_cell_cart of {} differs from real_lattice of {}:\n{}\n{}'.format(
+                      self.fwin, self.fnnkp, winlat, lattice))
+    atoms  = winAtoms(self.winblocks, winlat if winlat is not None else lattice)
+    source = self.fwin
+    if atoms is None:
+      for fwout in self.fwoutaccess:
+        if os.path.isfile(fwout):
+          atoms, source = woutAtoms(fwout), fwout
+          break
+    if atoms is None:
+      raise IOError('Symmetry analysis needs the atomic positions: neither atoms_frac / atoms_cart '
+                    'in case.win nor an atom table in case.wout.')
+    self.atomlabels, self.atompositions = atoms
+    self.atomnumbers = speciesNumbers(self.atomlabels)
+    logger.info('   Atomic structure from {}: {} atoms, species {}'.format(
+                source, len(self.atomlabels), ' '.join(sorted(set(self.atomlabels)))))
+
+  def setIrreducibleKmesh(self, kmesh=None):
+    '''
+      Irreducible wedge of the regular grid (kmesh, else the case.nnkp grid)
+      with the point group of the structure (spglib, structure/irreducible.py,
+      as ltb).  computeHamiltonian then expands every point into its star,
+      and outputData checks the symmetry of the interpolated bands
+      (_checkStarSpread).
+    '''
+    if kmesh is not None:
+      self.expandKmesh(np.asarray(kmesh, dtype=int))
+    self._readStructure()
+
+    kgrid    = np.array([self.nkx, self.nky, self.nkz], dtype=int)
+    is_shift = np.array([int(self.kshift and nk > 1) for nk in kgrid], dtype=int)
+    mesh = irreducibleMesh(self.rvec, self.atompositions, self.atomnumbers, kgrid,
+                           is_shift, self.dims, canonicalize=True)
+    if mesh['non_standard']:
+      raise IOError('Non-standardised unit cell: the point-group operations are not integer '
+                    'matrices in this basis. Use the reducible mesh.')
+    if not starsOnGrid(mesh['kpoints'], mesh['symop'], kgrid, is_shift):
+      raise IOError('The {} x {} x {} grid{} is not invariant under the point group of the '
+                    'structure ({} operations, space group {}). Use a grid with equal divisions '
+                    'along symmetry-equivalent directions, or the reducible mesh.'.format(
+                    self.nkx, self.nky, self.nkz, ' (shifted)' if self.kshift else '',
+                    mesh['symop'].shape[0], mesh['spacegroup']))
+
+    self.kpoints      = mesh['kpoints']
+    self.nkp          = self.kpoints.shape[0]
+    self.multiplicity = mesh['multiplicity']
+    self.weights      = self.weightsum * self.multiplicity / float(np.sum(self.multiplicity))
+    self.symop        = mesh['symop']
+    self.invsymop     = np.linalg.inv(self.symop)
+    self.nsym         = self.symop.shape[0]
+    self.irreducible  = True
+    logger.info('   Irreducible mesh: {} of {} k-points, {} symmetry operations.'.format(
+                self.nkp, self.nkx*self.nky*self.nkz, self.nsym))
+
+  def sampleStarSpread(self, nsample=200, seed=0):
+    '''
+      Symmetry check for any mesh: band energies at nsample random k-points
+      (active dimensions only) and at all their star partners under the point
+      group of the structure.  Stores the energies of the sampled points and
+      the largest deviation over the star per band; reported by outputData.
+    '''
+    self._readStructure()
+    symop = pointGroup(self.rvec, self.atompositions, self.atomnumbers, self.dims)
+    rng   = np.random.default_rng(seed)
+    kpts  = rng.random((nsample, 3)) * self.dims[None,:]
+    redk  = (np.einsum('nji,bj->bni', symop, kpts) % 1).reshape(-1, 3)
+    ee    = np.exp(2j*np.pi*np.einsum('ni,ri->nr', redk, self.rlist)) / self.rmultiplicity[None,:]
+    self.sampledSpread, self.sampledEnergies = [], []
+    for ispin in range(self.spins):
+      ek  = np.linalg.eigvalsh(self._ftHamiltonian(ee, self.hrlist[ispin]))
+      ek  = ek.reshape(nsample, symop.shape[0], -1)
+      self.sampledEnergies.append(ek[:,0,:])
+      self.sampledSpread.append(np.abs(ek - ek[:,:1,:]).max(axis=1))
+    logger.info('   Symmetry check: {} random k-points, {} operations each.'.format(nsample, symop.shape[0]))
+
+  def _edgeHopping(self):
+    '''
+      Largest |H(R)| (per lattice vector, i.e. divided by its degeneracy) in
+      the outer quarter of the Wannier90 supercell, and the largest
+      inter-cell hopping, both in eV.  A slow decay at the edge means that
+      the Wannier90 k-mesh is too coarse for an accurate interpolation.
+    '''
+    dist = np.linalg.norm(np.asarray(self.rlist, dtype=np.float64) @ np.asarray(self.rvec), axis=1)
+    hmax = np.zeros(dist.shape[0])
+    for hr in self.hrlist:
+      hmax = np.maximum(hmax, np.abs(hr).max(axis=(1,2)) / self.rmultiplicity)
+    outer = dist >= 0.75 * dist.max()
+    inter = dist > 1e-8
+    return hmax[outer].max(), hmax[inter].max() if np.any(inter) else 0.0
+
+  def _wsCorrected(self):
+    '''
+      True if case_hr.dat was written with use_ws_distance and
+      write_ndegen_applied (Wannier90 >= 4.0.3): the header of
+      case_wsvec.dat records both.
+    '''
+    for fhr in self.fhraccess:
+      fws = str(fhr).replace('_hr.dat', '_wsvec.dat')
+      try:
+        with open(fws, 'r') as f:
+          header = f.readline().lower().replace(' ', '')
+      except IOError:
+        return False
+      if 'use_ws_distance=.true.' not in header or 'write_ndegen_applied=.true.' not in header:
+        return False
+    return True
+
+  def _checkStarSpread(self):
+    '''
+      Report the symmetry breaking of the interpolated bands near the Fermi
+      level: the largest deviation |E_n(Sk) - E_n(k)| over the star of every
+      k-point, for states within symwindow of mu.  On a symmetrised mesh
+      (irreducible or refined wedge) the run stops above symtol; for the
+      sampled check of a reducible mesh it warns.
+    '''
+    sources = []
+    if getattr(self, 'starSpread', None):
+      sources.append(('mesh', self.energies, self.starSpread, True))
+    if getattr(self, 'sampledSpread', None):
+      sources.append(('sampled', self.sampledEnergies, self.sampledSpread, False))
+    if not sources:
+      return
+
+    edge, inter = self._edgeHopping()
+    for label, energies, spreads, stop in sources:
+      inwin, allmax = [], 0.0
+      for ek, sk in zip(energies, spreads):
+        ek, sk = np.asarray(ek), np.asarray(sk)
+        allmax = max(allmax, float(sk.max()))
+        inwin.append(sk[np.abs(ek - self.mu) <= self.symwindow])
+      inwin = np.concatenate([w.ravel() for w in inwin])
+      winmax = float(inwin.max()) if inwin.size else 0.0
+      logger.info('Symmetry of the interpolated bands ({} k-points): largest star spread '
+                  '{:.3f} meV within {:g} eV of mu, {:.3f} meV over all bands.'.format(
+                  label, 1e3*winmax, self.symwindow, 1e3*allmax))
+      logger.info('   Largest hopping in the outer quarter of the Wannier90 supercell: '
+                  '{:.2f} meV ({:.2g} of the largest inter-cell hopping).'.format(
+                  1e3*edge, edge/inter if inter > 0 else 0.0))
+      if winmax <= self.symtol:
+        continue
+      remedies = ['a denser Wannier90 k-mesh (mp_grid; repeat the non-self-consistent DFT step '
+                  'and Wannier90); the largest hopping at the supercell edge is {:.1f} meV'.format(1e3*edge)]
+      if not self._wsCorrected():
+        remedies.append('use_ws_distance = .true. and write_ndegen_applied = .true. (Wannier90 >= 4.0.3)')
+      remedies += ['a frozen window (dis_froz_max) that covers the energy range of transport',
+                   'symmetry-adapted Wannier functions (site_symmetry = .true., Quantum ESPRESSO)']
+      message = ('Star spread of the band energies within {:g} eV of the Fermi level: {:.1f} meV, '
+                 'above the tolerance of {:.1f} meV.\n'
+                 'The interpolated Wannier bands do not have the symmetry of the structure. '
+                 'They are exact only on the Wannier90 k-mesh; in between, the interpolation '
+                 'error differs between symmetry-equivalent points.\n'
+                 'To reduce it, in order of impact:\n{}\n'
+                 'A magnetic or hand-built Hamiltonian may also have a lower symmetry than '
+                 'the structure.').format(self.symwindow, 1e3*winmax, 1e3*self.symtol,
+                 '\n'.join('  {}. {}'.format(i+1, r) for i, r in enumerate(remedies)))
+      if stop:
+        raise IOError(message + '\nOtherwise use a reducible mesh, or raise the tolerance with --sym-tol.')
+      logger.warning('\n' + message + '\nThe reducible mesh averages this error over the Brillouin '
+                     'zone; an irreducible mesh would not.\n')
 
   def readWien2k(self):
     '''
@@ -422,6 +603,7 @@ class Wannier90Calculation(DftCalculation):
     '''
 
     logger.info('Calculating Hamiltonian')
+    self.starSpread = [] # filled on the symmetrising branch, see _checkStarSpread
 
     if intraonly:
       # only band-diagonal elements are wanted -> never allocate the full
@@ -494,6 +676,7 @@ class Wannier90Calculation(DftCalculation):
           loc_BopticalMoments = np.zeros((self.nkp,nb,nb,3,3,3), dtype=np.complex128)
 
         loc_ek = np.zeros((self.nkp,nb), dtype=np.float64)
+        loc_spread = np.zeros((self.nkp,nb), dtype=np.float64) # max_S |E_n(Sk) - E_n(k)|
 
         if peierlscorrection:
           # Jan's code snippet
@@ -547,6 +730,9 @@ class Wannier90Calculation(DftCalculation):
 
           ''' the irreducible point itself is the first star member '''
           loc_ek[k0:k1,:] = red_ek.reshape(nk,self.nsym,nb)[:,0,:]
+          ''' symmetry breaking of the interpolated bands over the star '''
+          loc_spread[k0:k1,:] = np.abs(red_ek.reshape(nk,self.nsym,nb)
+                                       - loc_ek[k0:k1,None,:]).max(axis=1)
           red_Uinv = np.linalg.inv(red_U)
 
           ''' transform velocity hamiltonian into Kohn Sham basis '''
@@ -589,6 +775,7 @@ class Wannier90Calculation(DftCalculation):
           del vel, velconj
 
         self.energies.append(loc_ek)
+        self.starSpread.append(loc_spread)
 
         self.opticalMoments.append(loc_opticalMoments)
         self.BopticalMoments.append(loc_BopticalMoments)
@@ -903,6 +1090,7 @@ class Wannier90Calculation(DftCalculation):
         self._calcFermiLevel() # find new mu
       else:
         self._calcFermiLevel(mu) # if charges agree, input mu is correct, just find the auxiliary info
+    self._checkStarSpread()
     h5output(fname, self, self)
 
   def _defineCase(self):
@@ -1028,10 +1216,12 @@ class Wannier90Calculation(DftCalculation):
 
   def _readWin(self):
     '''
-      get fermi energy, if available
+      Read case.win (structure.w90input.readWin): fermi_energy if available;
+      keywords and blocks are kept for the structure (_readStructure).
     '''
 
     self.eferfound = False # fermi_energy present in case.win
+    self.winkeywords, self.winblocks = {}, {}
     if not os.path.isfile(self.fwin):
       logger.debug("{} not available.".format(self.fwin))
       self.efer = 0.0
@@ -1039,11 +1229,13 @@ class Wannier90Calculation(DftCalculation):
 
     self.efer = None
     logger.info("Reading: {}".format(self.fwin))
-    with open(str(self.fwin),'r') as win:
-      for line in win:
-        if line.lstrip().startswith('fermi_energy'):
-          self.efer = float(line.split()[-1])
-          break
+    self.winkeywords, self.winblocks = readWin(self.fwin)
+    if 'fermi_energy' in self.winkeywords:
+      value = self.winkeywords['fermi_energy']
+      try:
+        self.efer = float(value.split()[0].lower().replace('d', 'e'))
+      except (ValueError, IndexError):
+        raise IOError('{}: cannot read fermi_energy = {}'.format(self.fwin, value))
 
     if self.efer is not None:
       self.eferfound = True

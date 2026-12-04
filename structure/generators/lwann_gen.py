@@ -84,6 +84,9 @@ class WannGenerator:
         a single planar d_x2-y2 orbital in a layered cuprate), where inferring
         the dimensions from the k-points would give the wrong answer.  If
         None, the dimensions are inferred from the k-point spread.
+    symtol, symwindow : float
+        Tolerance and energy window [eV] of the symmetry check on a
+        symmetrised (wedge) mesh, see Wannier90Calculation._checkStarSpread.
     """
 
     def __init__(
@@ -101,6 +104,8 @@ class WannGenerator:
         kblock: "int | None" = None,
         memory_budget_gb: "float | None" = None,
         symop=None,
+        symtol: float = 0.01,
+        symwindow: float = 1.0,
     ):
         self.directory         = Path(directory)
         self.charge            = charge
@@ -115,6 +120,8 @@ class WannGenerator:
         self.kblock            = kblock
         self.memory_budget_gb  = memory_budget_gb
         self.symop             = symop
+        self.symtol            = symtol
+        self.symwindow         = symwindow
 
         if self.charge is None and self.mu is None:
             raise ValueError("WannGenerator requires either charge or mu.")
@@ -156,6 +163,7 @@ class WannGenerator:
         ham = Wannier90Calculation(str(self.directory), self.charge, self.soc,
                                    woutcentres=self.woutcentres)
         ham.readData()
+        ham.symtol, ham.symwindow = self.symtol, self.symwindow
         t_read = time.perf_counter() - t_read0
 
         ham.setCustomKmesh(mesh_points, mesh_weights, dims=self.dims,

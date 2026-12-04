@@ -10,6 +10,7 @@ import spglib
 from structure.auxiliary import levicivita
 from structure.auxiliary import progressBar
 from structure.model     import Model
+from structure.irreducible import irreducibleMesh
 import structure.symmetries.C1
 
 class TightBinding(Model):
@@ -468,89 +469,16 @@ class TightBinding(Model):
         numbers.append(self.atoms[i,0])
         positions.append(self.atoms[i,1:])
 
-
-      cell = (lattice, positions, numbers)
-
-      ''' get spacegroup'''
-      spacegroup = spglib.get_spacegroup(cell, symprec=1e-5)
-      logger.info('Spglib: Detected spacegroup {}'.format(spacegroup))
-
-      logger.info('   Generating irreducible kpoints.')
-      mapping, grid = spglib.get_ir_reciprocal_mesh(kgrid, cell, is_shift=is_shift)
-      unique, counts = np.unique(mapping, return_counts=True)
-      self.nkp  = len(unique)
-      logger.info('   Generated irreducible kmesh with {} irreducible kpoints.'.format(self.nkp))
-      self.multiplicity = np.array(counts, dtype=int)
+      ''' spglib: irreducible points, multiplicities and point-group
+          operations (shared with lwann: structure/irreducible.py) '''
+      mesh = irreducibleMesh(lattice, positions, numbers, kgrid, is_shift,
+                             self.dims, canonicalize=self.canonicalize)
+      self.nkp          = mesh['kpoints'].shape[0]
+      self.multiplicity = mesh['multiplicity']
       self.weights      = self.weightsum * self.multiplicity / float(np.sum(self.multiplicity))
-      self.kpoints = grid[unique]
-      self.kpoints = (self.kpoints + is_shift.astype(np.float64)/2.) / kgrid[None,:].astype(np.float64)
-
-      logger.debug('kpoints:\n{}'.format(self.kpoints))
-      ''' get (momentum) symmetry and reduce unnecessary ones '''
-      # try:
-      #   lattice, scaled_positions, numbers = spglib.standardize_cell(cell, symprec=1e-5)
-      #   cell_standardized = (lattice, scaled_positions, numbers)
-      # except:
-      #   cell_standardized = cell
-      symmetry = spglib.get_symmetry(cell, symprec=1e-5)
-      symsfull = symmetry['rotations']
-
-      non_standard = False
-      self.symop = []
-      for ii in np.arange(symsfull.shape[0]):
-        isym = symsfull[ii]
-
-        ''' Truncate if we detect a non-standardized unit cell.
-            I avoid redefining the unit cell, so the user knows what is happening
-            If the truncation results in a matrix without proper determinant raise an Exception.'''
-        if abs(np.linalg.det(isym)) != 1:
-          non_standard = True
-          isym[isym>1] = 0
-          isym[isym<(-1)] = 0
-          if abs(np.linalg.det(isym)) != 1:
-            raise ValueError('Non-stanardized unit cell resulted in matrix with invalid determinant')
-
-        ''' Filter out the symmetries corresponding to dimensions not in use (deactivated via nk_i = 1) '''
-        to_add = True
-        for i, dim in enumerate(self.dims):
-          if dim: continue
-          for j in range(3):
-            if i==j:
-              if isym[i,j] != 1: to_add = False
-            else:
-              if isym[j,i] != 0: to_add = False
-              if isym[i,j] != 0: to_add = False # redundant I think
-
-        ''' avoid duplicates '''
-        for jsym in self.symop:
-          if np.allclose(isym,jsym):
-            to_add = False
-
-        if to_add:
-          self.symop.append(isym)
-
-      ''' NOTE: spglib provides directly the momentum symmetry matrices
-          the transformation in _computeMomentumSymmetries()
-          does not change these symmetry matrices in any of my tested cases '''
-      self.symop = np.array(self.symop)
-
-      self.nsym = self.symop.shape[0]
-      if non_standard:
-        logger.critical('\n\n   Detected non-standardized unit cell. Continuing by truncating rotations.' + \
-                        '\n   Validity of generated data can not be guaranteed.\n')
-      logger.info('   Found {} applicable symmetry operations.'.format(self.nsym))
-      logger.debug('Symmetry operations: \n{}'.format(self.symop))
-
-      ''' spglib chooses representatives in a zero-centered address convention:
-          some may lie outside the primitive reciprocal cell (b1,b2,b3) and the
-          set may split into disjoint clusters. Map each representative onto the
-          symmetry-equivalent grid point with lexicographically smallest address
-          -> one connected wedge confined to the primitive cell.
-          Physics-neutral (see Model._canonicalizeIrreducibleKpoints);
-          can be disabled via canonicalize=False (--rawkpoints). '''
-      if self.canonicalize:
-        self._canonicalizeIrreducibleKpoints(kgrid, is_shift)
-        logger.debug('canonicalized kpoints:\n{}'.format(self.kpoints))
+      self.kpoints      = mesh['kpoints']
+      self.symop        = mesh['symop']
+      self.nsym         = self.symop.shape[0]
     else:
       self.nkp = self.nkx * self.nky * self.nkz
       self.kpoints = []

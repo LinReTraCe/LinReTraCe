@@ -57,6 +57,7 @@ fails if any fails. Each file also runs on its own:
 | `test_lepw.py` | `lepw`: EPW self-energies to scattering file, rate statistics |
 | `test_lwann_bfield.py` | `lwann --bfield-intraonly`, `--intraonly`, `--no-bfield`, `--wout-centres`; uses the kernel if built |
 | `test_lwann_fermi.py` | electron count in `lwann`: `--charge`, `--fermi-energy`, `case.win` |
+| `test_lwann_irreducible.py` | `lwann --irreducible` vs. reducible and `ltb`, symmetry check of the interpolated bands, `case.win` reader, `lepw kpoints` weights |
 | `test_lwann_projections.py` | projection blocks of `seedname.nnkp` (plain, spinor, SCDM) |
 | `test_lwann_units.py` | length units of the Wannier90 interface |
 | `test_mesh_anisotropy.py` | k-mesh anisotropy estimator and parent-mesh qualifier |

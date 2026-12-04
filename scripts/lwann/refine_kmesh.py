@@ -58,7 +58,9 @@ Optional arguments
     --bfield-intraonly      Keep inter-band optical, drop inter-band B-field elements.
     --no-bfield             Compute no B-field elements (zero-field transport only).
     --wout-centres          Peierls correction with the final Wannier centres of case.wout.
-    --kblock N              k-points per pass when building H(k).
+    --sym-tol EV            Symmetry tolerance of the interpolated bands on a wedge (default: 0.01).
+    --sym-window EV         Window around the Fermi level for --sym-tol (default: 1.0).
+    --kblock N             k-points per pass when building H(k).
     --max-memory GB         Budget for transient per-block arrays.
     --keep_intermediate     Keep intermediate mesh and HDF5 files.
     --workdir DIR           Directory for intermediate and output files (default: cwd).
@@ -210,6 +212,11 @@ Positional arguments
                         help="Generalised Peierls correction with the final Wannier "
                              "centres of case.wout instead of the projection centres. "
                              "Must match the run that produced the coarse mesh.")
+    parser.add_argument("--sym-tol", dest="sym_tol", type=float, default=0.01, metavar="EV",
+                        help="Tolerance [eV] for the symmetry of the interpolated bands on a "
+                             "symmetrised (wedge) mesh, as in lwann (default: 0.01; inf disables).")
+    parser.add_argument("--sym-window", dest="sym_window", type=float, default=1.0, metavar="EV",
+                        help="Energy window [eV] around the Fermi level for --sym-tol (default: 1.0).")
     parser.add_argument("--kblock", type=int, default=None, metavar="N",
                         help="k-points evaluated per pass when building H(k). "
                              "Default: sized automatically from --max-memory. "
@@ -314,6 +321,8 @@ def main(argv: list[str] | None = None) -> int:
         kblock            = args.kblock,
         memory_budget_gb  = args.max_memory,
         symop             = source_symop,
+        symtol            = args.sym_tol,
+        symwindow         = args.sym_window,
     )
 
     params = RefinementParams(
