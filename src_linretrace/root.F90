@@ -702,9 +702,11 @@ subroutine find_mu(mu,dev,target_zero,niitact, edisp, sct, kmesh, imp, algo, inf
     ! if one enters the refinement routine with larger values, a run-off to another root might happen -> avoid at all costs
     ! so 'AlwaysRefine' is more like always refine wherever safely possible
     if (algo%muFermi .and. abs(target_zero1) > 1d-18) then
+      call warn_refinement('skipped: |n - p| > 1e-18 at the first estimate', info%Temp, mu, target_zero1)
       return
     endif
     if (.not. algo%muFermi .and. abs(target_zero1) > 1d-16) then
+      call warn_refinement('skipped: |n - p| > 1e-16 at the first estimate', info%Temp, mu, target_zero1)
       return
     endif
     ! refinement
@@ -785,6 +787,7 @@ subroutine find_mu_refine(mu_in, mu_out, refine_abort, niitact, edisp, sct, kmes
 
   ! abort if this for some reason fails
   if (cnt >= 10) then
+    call warn_refinement('failed: no monotonic step found, first estimate kept', info%Temp, mu_in, target_zero1)
     mu_out = mu_in
     return
   endif
@@ -828,6 +831,7 @@ subroutine find_mu_refine(mu_in, mu_out, refine_abort, niitact, edisp, sct, kmes
 
   ! too many interations
   if (iit >= niitQ) then
+    call warn_refinement('failed: bisection not converged, first estimate kept', info%Temp, mu_in, target_zero)
     mu_out = mu_in
     return
   endif
@@ -853,6 +857,8 @@ subroutine find_mu_refine(mu_in, mu_out, refine_abort, niitact, edisp, sct, kmes
   ! check if the mu is inside a band -- do not use this value
   do is=1,edisp%ispin
     if (mu_out < edisp%ene_valenceBand(is) .or. mu_out > edisp%ene_conductionBand(is)) then
+      call warn_refinement('rejected: refined mu lies inside a band, first estimate kept', &
+                           info%Temp, mu_in, target_zero)
       mu_out = mu_in
     endif
   enddo
@@ -865,6 +871,23 @@ subroutine find_mu_refine(mu_in, mu_out, refine_abort, niitact, edisp, sct, kmes
   niitact = niitact + iit
 
 end subroutine
+
+! report a skipped or failed low-temperature refinement of the chemical potential:
+! mu then rests on the plain charge count, which in a gap at low T may not
+! resolve the carrier balance
+subroutine warn_refinement(reason, temperature, mu, deviation)
+  implicit none
+  character(len=*), intent(in) :: reason
+  real(8), intent(in)          :: temperature
+  real(16), intent(in)         :: mu
+  real(16), intent(in)         :: deviation
+  character(len=256)           :: msg
+
+  write(msg,'(A,F12.4,A,A)') 'Warning: T = ', temperature, ' K: low-temperature mu refinement ', reason
+  call log_master(stdout, msg)
+  write(msg,'(A,F18.12,A,ES10.2)') '         mu = ', real(mu,8), ' eV, n - p = ', real(deviation,8)
+  call log_master(stdout, msg)
+end subroutine warn_refinement
 
 
 !*******************************************************************************

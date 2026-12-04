@@ -20,6 +20,8 @@ BFieldMode         = (default = F)                     # calculate magnetic Intr
 FermiOccupation    = (default = T)                     # T: Fermi function to determine occupation
                                                        # F: Digamma function to determine occupation
                                                        # Affects chemical potential, carrier concentration and total energies
+                                                       # (carrier concentration = net charge w.r.t. neutrality; for undoped
+                                                       #  TempMode runs it is zero within the root-finding tolerance)
 
 
 ________________________________________________________________________________

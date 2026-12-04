@@ -47,6 +47,8 @@ program main
   real(8) :: ndevact
   real(16):: ndevactQ
   real(16):: ndevQ1, ndevQ2
+  real(16):: wtestQ, wsumQ
+  logical :: lexactweights
 
   character(len=128) :: string
   real(8) :: tstart, tfinish, timings(6)
@@ -146,12 +148,35 @@ program main
   ! define kpoint weights on the MPI range
   allocate(kmesh%weightQ(ikstr:ikend))
   allocate(kmesh%weight(ikstr:ikend))
-  ! The integer reconstruction below is exact in quad precision, but it is only
-  ! DEFINED for a regular grid -- hence the additional uniformgrid guard set in
-  ! read_preproc_energy.  A refined / adaptive mesh flagged irreducible would
-  ! otherwise get weightQ = weightsum for every k-point (nkx*nky*nkz == 1).
-  if (kmesh%irreducible .and. kmesh%uniformgrid) then
+  ! The chemical potential is fixed by a quad-precision charge count over all
+  ! states. Any offset of sum(weightQ) from weightsum enters that count as a
+  ! spurious charge. Double-precision file weights carry such an offset
+  ! (~1e-15 electrons for 10^3 points), larger than the root-finding tolerance:
+  ! in a gap at low temperature mu then settles where thermal carriers cancel
+  ! the offset instead of at charge neutrality. Hence:
+  !  (a) regular grid, reducible or irreducible: exact rational weights
+  !      multiplicity * weightsum / (nkx*nky*nkz), provided they agree with the
+  !      file weights (relative 1e-12). The reconstruction is only DEFINED for a
+  !      regular grid (uniformgrid, set in read_preproc_energy): a refined mesh
+  !      carries nkx=nky=nkz=1 and would get weightQ = weightsum everywhere.
+  !  (b) otherwise (refined / custom mesh): file weights rescaled in quad
+  !      precision such that they sum to weightsum exactly.
+  lexactweights = kmesh%uniformgrid
+  if (lexactweights) then
      nkred = kmesh%nkx*kmesh%nky*kmesh%nkz
+     do ik=1,kmesh%nkp
+        wtestQ = kmesh%multiplicity(ik) * kmesh%weightsum / real(nkred,16)
+        if (abs(wtestQ - real(kmesh%inputweight(ik),16)) > 1q-12 * wtestQ) then
+           lexactweights = .false.
+           exit
+        endif
+     enddo
+     if (.not. lexactweights) then
+        call log_master(stdout, 'Warning: .kmesh/weights differ from multiplicity * weightsum / (nkx*nky*nkz);')
+        call log_master(stdout, '         using the file weights, rescaled to sum to weightsum.')
+     endif
+  endif
+  if (lexactweights) then
      do ik=ikstr,ikend
         ! these integer statements here ARE NECESSARY TO PRODUCE THE REQUIRED ACCURACY
         kmesh%weightQ(ik) = kmesh%multiplicity(ik) * kmesh%weightsum / real(nkred,16)
@@ -159,9 +184,13 @@ program main
      enddo
   else
      nkred = kmesh%nkp ! required for the adaptive (non-uniform!) mesh
+     ! global sum over all k-points: identical on every rank, no MPI reduction needed
+     wsumQ = 0.q0
+     do ik=1,kmesh%nkp
+        wsumQ = wsumQ + real(kmesh%inputweight(ik),16)
+     enddo
      do ik=ikstr,ikend
-        ! these integer statements here ARE NECESSARY TO PRODUCE THE REQUIRED ACCURACY
-        kmesh%weightQ(ik) = real(kmesh%inputweight(ik),16) ! required for the adaptive (non-uniform!) mesh
+        kmesh%weightQ(ik) = real(kmesh%inputweight(ik),16) * (real(kmesh%weightsum,16) / wsumQ)
         kmesh%weight(ik)  = real(kmesh%weightQ(ik), 8)
      enddo
   endif

@@ -9,6 +9,9 @@ by construction.
                      ScatteringFile give the same transport and chemical potential
   mumode_vs_constmu  TempMode with ConstantMu equals MuMode at the same T and mu
   fermi_vs_digamma   at small Gamma the two occupation functions give the same mu
+  kweights           a regular grid flagged as custom mesh gives the same result; inconsistent
+                     file weights trigger the fallback warning; the low-T mu of the undoped
+                     semiconductor equals the intrinsic mu from an independent log-space solver
 
 Checks for the scattering extensions in development are listed in PENDING and
 reported as SKIP until the corresponding keywords exist.
@@ -65,7 +68,8 @@ def check_mpi_ranks(a, work):
         except RuntimeError as e:
             report(f'mpi_ranks/{c["name"]}', False, str(e))
             continue
-        ok, lines, worst = kc.compare_h5(ser, par, rtol=a.rtol, atol=0.0, atol_map=kc.residual_atol(ser))
+        ok, lines, worst = kc.compare_h5(ser, par, rtol=max(a.rtol, c.get('mpi_rtol') or 0.0), atol=0.0,
+                                         atol_map=kc.residual_atol(ser))
         report(f'mpi_ranks/{c["name"]}', ok, f'max rel dev {worst:.1e}' + ('' if ok else '\n' + '\n'.join(lines[:8])))
 
 
@@ -111,11 +115,33 @@ def check_fermi_vs_digamma(a, work, gamma=1e-5, tol=2e-4):
     report('fermi_vs_digamma/metal', dev < tol, f'max |dmu| = {dev:.1e} eV (tolerance {tol:.0e})')
 
 
+def check_kweights(a, work):
+    """Quad-precision k weights: custom-mesh rescaling, fallback, and low-T mu in a gap."""
+    base = kc._temp(kc._poly(20, 120, 3, '1e-3 1e-6', '1.0'))
+    reg = run(a.binary, kc._general('{W}/semi.hdf5', 'temp') + base, work, 'kw/regular')
+    cus = run(a.binary, kc._general('{W}/semi_custom.hdf5', 'temp') + base, work, 'kw/custom')
+    ok, lines, worst = kc.compare_h5(reg, cus, rtol=1e-9, only=TRANSPORT, atol_map=kc.residual_atol(reg))
+    report('kweights/custom_mesh_equals_regular', ok,
+           f'max rel dev {worst:.1e}' + ('' if ok else '\n' + '\n'.join(lines[:8])))
+
+    per = run(a.binary, kc._general('{W}/semi_wperturbed.hdf5', 'temp') + base, work, 'kw/perturbed')
+    warned = 'weights differ from multiplicity' in per.with_name('config.log').read_text()
+    report('kweights/inconsistent_weights_warn', warned, 'fallback warning printed' if warned else 'no warning')
+
+    with h5py.File(reg, 'r') as f:
+        T, mu = f['.quantities/tempAxis'][()], f['.quantities/mu'][()]
+    ref = np.array([kc.intrinsic_mu(work / 'inputs' / 'semi.hdf5', t, nval=1) for t in T])
+    dev = float(np.max(np.abs(mu - ref)))
+    report('kweights/intrinsic_mu_lowT', dev < 1e-6,
+           f'max |mu - mu_intrinsic| = {dev:.1e} eV over T = {T.min():.0f}..{T.max():.0f} K')
+
+
 CHECKS = {
     'mpi_ranks': check_mpi_ranks,
     'mode_equivalence': check_mode_equivalence,
     'mumode_vs_constmu': check_mumode_vs_constmu,
     'fermi_vs_digamma': check_fermi_vs_digamma,
+    'kweights': check_kweights,
 }
 
 # Checks for the scattering extensions, enabled once the keywords exist.

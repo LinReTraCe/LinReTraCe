@@ -72,6 +72,52 @@ def _scattering_file_constant(energyfile, temps, gamma, z, out):
     fs.createOutput(str(out), overwrite=True)
 
 
+def _custom_mesh_copy(src, dst):
+    """Same k-points and weights, flagged as a custom (refined-style) mesh: nkx=nky=nkz=1."""
+    import shutil
+    shutil.copy(src, dst)
+    with h5py.File(dst, 'r+') as f:
+        for d in ('nkx', 'nky', 'nkz'):
+            f['.kmesh/' + d][...] = 1
+        f['.kmesh/irreducible'][...] = False
+
+
+def _perturbed_weights_copy(src, dst, rel=1e-6):
+    """Regular grid whose file weights deviate from multiplicity/nk (relative rel), sum kept."""
+    import shutil
+    shutil.copy(src, dst)
+    with h5py.File(dst, 'r+') as f:
+        wts = f['.kmesh/weights'][()]
+        r = np.random.default_rng(1).uniform(-1.0, 1.0, wts.size)
+        new = wts * (1.0 + rel * r)
+        f['.kmesh/weights'][...] = new * (wts.sum() / new.sum())
+
+
+def intrinsic_mu(energyfile, temperature, nval):
+    """Charge-neutral mu of an undoped gapped band structure at temperature [K], Fermi statistics.
+
+    Solves log n(mu) = log p(mu) with log-sum-exp, free of the cancellation
+    that limits a direct charge count. nval: number of valence bands.
+    """
+    with h5py.File(energyfile, 'r') as f:
+        e = f['energies'][()]
+        wts = f['.kmesh/weights'][()]
+    beta = 1.0 / (8.617333262e-5 * temperature)
+    ec, ev = e[:, nval:], e[:, :nval]
+    lw = np.log(wts)[:, None]
+
+    def g(mu):  # log n - log p  (Boltzmann tails are exact enough deep in the gap)
+        ln = np.logaddexp.reduce((lw - beta * (ec - mu) - np.log1p(np.exp(-beta * (ec - mu)))).ravel())
+        lp = np.logaddexp.reduce((lw - beta * (mu - ev) - np.log1p(np.exp(-beta * (mu - ev)))).ravel())
+        return ln - lp
+
+    lo, hi = ev.max(), ec.min()
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if g(mid) < 0 else (lo, mid)
+    return 0.5 * (lo + hi)
+
+
 def build_inputs(workdir):
     """Create all energy, scattering and text inputs in workdir. Idempotent."""
     w = Path(workdir)
@@ -88,6 +134,10 @@ def build_inputs(workdir):
         f = w / f'{name}_scat_const.hdf5'
         if not f.exists():
             _scattering_file_constant(w / ef, EQUIV_T, 4e-3, 0.8, f)
+    if not (w / 'semi_custom.hdf5').exists():
+        _custom_mesh_copy(w / 'semi.hdf5', w / 'semi_custom.hdf5')
+    if not (w / 'semi_wperturbed.hdf5').exists():
+        _perturbed_weights_copy(w / 'semi.hdf5', w / 'semi_wperturbed.hdf5')
     txt = w / 'scat_const.txt'
     if not txt.exists():
         txt.write_text(''.join(f'{t:.1f} 4e-3 0.8\n' for t in EQUIV_T))
@@ -119,8 +169,8 @@ def cases():
     M, S = '{W}/metal.hdf5', '{W}/semi.hdf5'
     c = []
 
-    def add(name, cfg, tags, expect='identical'):
-        c.append(dict(name=name, config=cfg, tags=tags, expect=expect))
+    def add(name, cfg, tags, expect='identical', mpi_rtol=None):
+        c.append(dict(name=name, config=cfg, tags=tags, expect=expect, mpi_rtol=mpi_rtol))
 
     # ---- metal
     add('metal_poly_lowT', _general(M, 'temp', bfield=True)
@@ -150,7 +200,11 @@ def cases():
         ['metal', 'highT', 'mumode'])
     # ---- semiconductor
     add('semi_poly_lowT', _general(S, 'temp')
-        + _temp(_poly(20, 120, 5, '1e-3 1e-6', '1.0')), ['semi', 'lowT', 'poly'])
+        + _temp(_poly(20, 120, 5, '1e-3 1e-6', '1.0')), ['semi', 'lowT', 'poly'],
+        # at 20 K mu is resolved to ~1e-16 eV (refinement bracket 1e-15) and the summation
+        # order of the ranks moves it within that; L12 is a near-cancellation of electron
+        # and hole terms there and amplifies it to ~1e-7
+        mpi_rtol=1e-6)
     add('semi_poly_highT_digamma', _general(S, 'temp', fermi=False)
         + _temp(_poly(300, 1000, 4, '5e-3 1e-5', '0.7')), ['semi', 'highT', 'poly', 'digamma'])
     add('semi_poly_T0', _general(S, 'temp')

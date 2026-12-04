@@ -129,7 +129,7 @@ class LRTCoutput(object):
     self.datasets.update({'energy':     (True, '.quantities/energy',              'Total of energy of the system [eV]',                   False, False)})
     self.datasets.update({'mu':         (True, '.quantities/mu',                  'Chemical potential [eV]',                              False, False)})
     self.datasets.update({'occupation': (True, '.quantities/occupation',          'Total occupation in the system',                       False, False)})
-    self.datasets.update({'carrier':    (True, '.quantities/carrier',             'Carrier concentration w.r.t. neutral charge [cm^-3]',  False, False)})
+    self.datasets.update({'carrier':    (True, '.quantities/carrier',             'Net carrier concentration w.r.t. neutral charge; zero within the mu tolerance if undoped (TempMode) [cm^-3]',  False, False)})
     self.datasets.update({'electrons':  (True, '.quantities/electrons',           'Thermally activated electrons',                        False, False)})
     self.datasets.update({'holes':      (True, '.quantities/holes',               'Thermally activated holes',                            False, False)})
     self.datasets.update({'impurity':   (True, '.quantities/imp_contribution',    'Thermally activated impurity electrons',               False, False)})

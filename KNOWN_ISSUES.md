@@ -20,7 +20,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-12-04 (patch epw-12).
+Last updated: 2026-12-04 (patch scat-02).
 
 ---
 
@@ -1826,6 +1826,63 @@ missing `case.nnkp`, which defines the seed name, was reported as
 create it) or as a missing `case_hr.dat`; `IOerror` (a `NameError`) for empty
 input files; `if args.charge:` treated `--charge 0` as absent.
 `test_lwann_fermi.py` covers all cases.
+
+---
+
+### KI-R36 — ScatteringText: Z check read outside the local k range under MPI
+
+*Closed by patch scat-01.* Severity **high** for MPI runs with a
+`ScatteringText` file: wrong results, no warning. Serial runs were unaffected.
+
+The truncation check `Z > 1` in `main.F90` tested `sct%zqp(1,1,is)`. The array
+is distributed over k (`ikstr:ikend`), so on every rank but the first the index
+lay outside the local range and the test read undefined memory. Depending on
+that value the rank reset its Z to 1. With Z = 0.9 − 10⁻⁴ T on 3 ranks the
+metal test case gave μ off by up to 2 meV, conductivity by 5% and L12 by up to
+22%. The check now tests the scalar input `sct%zqptext(iStep,is)`. MPI and
+serial runs agree to 10⁻¹⁴ (`testsuite/kernel/kernel_consistency.py`,
+`mpi_ranks`).
+
+### KI-R37 — Double-precision k weights misplaced μ in a gap at low temperature
+
+*Closed by patch scat-02.* Severity medium: undoped gapped systems on a
+full-zone (reducible) or refined mesh, below about `gap × 300` K with
+`FermiOccupation = T`. Symmetry-reduced regular meshes were unaffected.
+
+μ is fixed by a quad-precision charge count, N − Σ_k w_k f(ε_k − μ). Exact
+quad weights `multiplicity × weightsum / (nkx nky nkz)` were used for
+irreducible meshes only; all other meshes used the double-precision file
+weights. For a 10³ full-zone mesh Σw = 2 + 10⁻¹⁵, an offset of 10⁻¹⁵ electrons
+in the charge count, against a root-finding tolerance of 5 × 10⁻¹⁹. At 20 K and
+a 0.23 eV gap the intrinsic carrier number is ~10⁻³² per cell, so μ settled
+where thermal holes cancelled the offset: −0.182 eV instead of −0.120 eV
+(mid-gap). The low-T refinement, which balances electrons and holes directly
+and is immune to the offset, was skipped because its entry guard
+(|n − p| < 10⁻¹⁸) failed, without a message. With in-gap Lorentzian tails the
+conductivity depends on the position of μ: σ(20 K) came out above σ(45 K).
+
+Fix (`main.F90`, `root.F90`):
+
+- Exact rational weights for every regular grid, reducible or not, after a
+  check against the file weights (relative 10⁻¹²); on disagreement a warning
+  and the rescaled file weights.
+- Refined / custom meshes: file weights rescaled in quad to sum to `weightsum`
+  exactly. The remaining per-weight errors (~10⁻¹⁶) rescale n and p alike and
+  do not shift μ.
+- A warning with T, μ and n − p whenever the low-T refinement is skipped,
+  fails, or its result is rejected.
+
+μ(20 K) is now −0.119999995 eV, within 5 × 10⁻¹⁰ eV of an independent
+log-space solution of n = p (`kernel_consistency.py`, `kweights`). Other
+results change by at most 10⁻¹¹ (relative) on full-zone meshes, except where μ
+was previously misplaced. `lwann` writes full-zone meshes, so this affected the
+Wannier and EPW routes for gapped systems.
+
+Related: `.quantities/carrier` is the net charge with respect to neutrality.
+In an undoped TempMode run μ is chosen to make it zero, so the stored value is
+the residual of the root search and carries no physical information; the
+`lprint` description now says so. The thermally activated densities are in
+`.quantities/electrons` and `.quantities/holes`.
 
 ---
 
