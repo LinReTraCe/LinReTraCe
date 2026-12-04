@@ -29,7 +29,7 @@ To return to your standard environment, simply use
 
 `deactivate`
 
-Python 3.10 or newer is required. The Python test suite runs with `testsuite/run_python_tests.sh` in the activated environment. `testsuite/constraints-oldest.txt` pins the oldest supported versions of the dependencies (the lower bounds in `setup.py`); installing with `pip install -c testsuite/constraints-oldest.txt -e .` into a fresh environment reproduces that set.
+Python 3.10 or newer is required. The Python test suite runs with `make test-python` (or `testsuite/run_python_tests.sh`) in the activated environment. `testsuite/constraints-oldest.txt` pins the oldest supported versions of the dependencies (the lower bounds in `setup.py`); installing with `pip install -c testsuite/constraints-oldest.txt -e .` into a fresh environment reproduces that set.
 
 ## Compilation
 
@@ -57,7 +57,7 @@ HDF5     = -I/opt/hdf5-1.13.1_gcc/include
 HDF5    += -L/opt/hdf5-1.13.1_gcc/lib -lhdf5_fortran -lhdf5hl_fortran
 ```
 The configuration can be checked via `make validate` and the compilation is done with `make linretrace`, creating the `bin` subfolder in which the binary `linretrace` will be moved into.
-An overview of validation, compilation, and testsuite is displayed via `make`.
+An overview of validation, compilation, and testsuite is displayed via `make`. `make test` runs all test groups (validation, Python, Fortran kernel, end-to-end silicon); `make test-list` and [testsuite/README.md](testsuite/README.md) describe how to run them individually.
 
 ## Workflow
 ![LinReTraCe workflow](https://github.com/LinReTraCe/LinReTraCe/blob/release/documentation/flowchart.png?raw=true "LinReTraCe workflow")

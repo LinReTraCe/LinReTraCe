@@ -24,7 +24,7 @@ program precisiontest
       write(*,*) '-------------------------------------------'
       write(*,*) 'Compiler does not support double precision.'
       write(*,*) '-------------------------------------------'
-      stop
+      stop 1
     endif
   end subroutine
 
@@ -40,7 +40,7 @@ program precisiontest
       write(*,*) '-----------------------------------------'
       write(*,*) 'Compiler does not support quad precision.'
       write(*,*) '-----------------------------------------'
-      stop
+      stop 1
     endif
   end subroutine
 

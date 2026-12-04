@@ -20,6 +20,7 @@ program hdf5test
     write(*,*) 'FAILED.'
     write(*,*) '-----------'
     write(*,*)
+    stop 1
   endif
 
   contains
@@ -47,7 +48,7 @@ program hdf5test
     write(*,*) '   fetching HDF5 version:'
     write(*,*) '   ', majnum, minnum, relnum
     write(*,'(A)', advance='no') '      version > 1.12:'
-    if ((majnum .eq. 1) .and. (minnum .ge. 12)) then
+    if ((majnum .gt. 1) .or. ((majnum .eq. 1) .and. (minnum .ge. 12))) then
       write(*,*) 'success'
     else
       error = .true.
@@ -55,7 +56,7 @@ program hdf5test
       write(*,*) '-------------------------------------'
       write(*,*) 'Please update to appropriate version.'
       write(*,*) '-------------------------------------'
-      stop
+      stop 1
     endif
 
   end subroutine

@@ -22,12 +22,18 @@ all help default:
 	@echo "  - make install:        copy the binary into your ${HOME}/bin folder"
 	@echo "  - make clean:          clean linretrace folder from temporary compilation objects"
 	@echo ""
-	@echo "  - make test:           run testsuite"
-	@echo "  - make test-clean:     clean test folder from temporary input/output files"
-	@echo ""
+	@echo "  Tests (details: testsuite/README.md):"
+	@echo "  - make test-list:      list the test groups and how to run them individually"
+	@echo "  - make test, test-all: run all test groups, summary at the end"
+	@echo "  - make test-validate:  compiler precision and HDF5 library (same as make validate)"
+	@echo "  - make test-python:    Python test suite        [PATTERN=\"lwann units\"]"
+	@echo "  - make test-kernel:    kernel consistency checks [MPIBIN=... MPIRUN=\"mpirun -np 3\"]"
+	@echo "  - make test-kernel-reference, test-kernel-compare: kernel regression [STORE=dir]"
+	@echo "  - make test-si:        end-to-end silicon test (needs BoltzTraP2); test-si-plot adds plots"
 	@echo "  - make test-openmp:    check OpenMP/BLAS threading setup (warns if suboptimal)"
+	@echo "  - make test-clean:     remove test output files"
 	@echo ""
-	@echo "  - make squeaky-clean:  run all three clean commands"
+	@echo "  - make squeaky-clean:  run all clean commands"
 	@echo ""
 
 linretrace: binR compile make_include
@@ -56,19 +62,62 @@ validate: make_include
 validate-clean:
 	cd testsuite/validation; make clean
 
-test: bin/linretrace
-	@ rm -f testsuite/tests/Si_input.hdf5
-	./ldft testsuite/tests/Si --interp 3 --output testsuite/tests/Si_input.hdf5
-	./bin/linretrace testsuite/tests/config.lrtc
-	sh testsuite/tests/comparison.sh
-	./lprint -p testsuite/tests/Si_output.hdf5 c-intra xx yy zz
-	./lprint -p testsuite/tests/Si_output.hdf5 s-intra xx yy zz
+# ------------------------------------------------------------------ tests
+# overridable on the command line, e.g. make test-kernel MPIBIN=... MPIRUN="mpirun -np 3"
+PYTHON  ?= python3
+BIN     ?= bin/linretrace
+STORE   ?= /tmp/lrtc_kernel_reference
+WORK    ?= /tmp/lrtc_kernel_consistency
+PATTERN ?=
+MPIBIN  ?=
+MPIRUN  ?=
+TESTENV  = PYTHON="$(PYTHON)" BIN="$(BIN)" WORK="$(WORK)" MPIBIN="$(MPIBIN)" MPIRUN="$(MPIRUN)"
+
+.PHONY: test test-all test-list test-validate test-python test-kernel \
+        test-kernel-reference test-kernel-compare test-si test-si-plot test-clean
+
+test test-all:
+	@$(TESTENV) bash testsuite/run_all_tests.sh
+
+test-list:
+	@echo ""
+	@echo "Test groups (testsuite/README.md describes each test):"
+	@echo ""
+	@echo "  validate  compiler precision, HDF5 library      make test-validate"
+	@echo "  python    Python units: interfaces, meshes, ...  make test-python [PATTERN=\"lwann units\"]"
+	@echo "  kernel    Fortran kernel consistency checks      make test-kernel [MPIBIN=... MPIRUN=...]"
+	@echo "  si        end-to-end silicon (BoltzTraP2)        make test-si"
+	@echo ""
+	@echo "  make test-all runs all four; testsuite/run_all_tests.sh kernel si runs a selection."
+	@echo ""
+	@echo "Kernel regression against a stored reference (before / after a change):"
+	@echo "  make test-kernel-reference [STORE=$(STORE)]    with the old binary"
+	@echo "  make test-kernel-compare   [STORE=$(STORE)]    with the new binary"
+	@echo ""
+
+test-validate: validate
+
+test-python:
+	@PYTHON="$(PYTHON)" bash testsuite/run_python_tests.sh $(PATTERN)
+
+test-kernel:
+	@$(TESTENV) bash testsuite/run_all_tests.sh kernel
+
+test-kernel-reference:
+	$(PYTHON) testsuite/kernel/kernel_regression.py reference --binary $(BIN) --store $(STORE)
+
+test-kernel-compare:
+	$(PYTHON) testsuite/kernel/kernel_regression.py compare --binary $(BIN) --store $(STORE)
+
+test-si:
+	@$(TESTENV) bash testsuite/tests/run_si_test.sh
+
+test-si-plot:
+	@$(TESTENV) bash testsuite/tests/run_si_test.sh --plot
 
 test-clean:
-	cd testsuite/tests
-	rm -f Si_input.hdf5
-	rm -f Si_output.hdf5
-	rm -f Si_output.txt
+	rm -f testsuite/tests/Si_input.hdf5 testsuite/tests/Si_output.hdf5 testsuite/tests/Si_output.txt
+	rm -rf $(WORK)
 
 test-openmp:
 	@echo ""

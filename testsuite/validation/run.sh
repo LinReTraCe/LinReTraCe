@@ -1,8 +1,9 @@
 #! /bin/bash
 
 ./test
+status=$?
 
-if [ $? -eq 0 ]; then
+if [ $status -eq 0 ]; then
   echo "-- HDF5 validation test successful."
 else
   echo "-- HDF5 validation test FAILED."
@@ -13,3 +14,4 @@ else
   echo " \$ export LD_LIBRARY_PATH=/path/to/hdf5/lib:\$LD_LIBRARY_PATH"
   echo "---------"
 fi
+exit $status
