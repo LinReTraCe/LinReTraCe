@@ -20,7 +20,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-12-04 (patch scat-02).
+Last updated: 2026-12-04 (patch scat-03).
 
 ---
 
@@ -1883,6 +1883,27 @@ In an undoped TempMode run μ is chosen to make it zero, so the stored value is
 the residual of the root search and carries no physical information; the
 `lprint` description now says so. The thermally activated densities are in
 `.quantities/electrons` and `.quantities/holes`.
+
+### KI-R38 — Scattering-coefficient checks: `size()` of unallocated arrays, wrong temporary shape
+
+*Closed by patch scat-03.* Two defects in the spin-consistency block of
+`read_preproc_energy` (`input.f90`), visible only with runtime checks
+(`-fcheck=all`); optimised builds ran into undefined behaviour instead.
+
+- With `ScatteringText` the coefficient arrays are never allocated, but
+  `size(sct%gamcoeff, dim=2)` was evaluated: Fortran does not short-circuit
+  `.and.`, so `edisp%ispin == 2 .and. size(...)` calls `size` for one spin too.
+  Checked builds stopped with "Allocatable argument 'sct' is not allocated" on
+  every ScatteringText run. The tests are now guarded by `allocated()`.
+- Spreading spin-independent `QuasiParticleCoefficients` or
+  `EnergyCoefficients` onto two spins copied them through a temporary of shape
+  `(n2shape(2), n2shape(2))` instead of `(n2shape(1), n2shape(2))`. With more
+  than one coefficient on a spin-polarised system this wrote past the
+  temporary (checked builds: "Array bound mismatch").
+
+`testsuite/kernel` now contains a spin-polarised metal (rigid exchange
+splitting of the metal model) with Up/Dn scattering, two-term Z and energy
+coefficients, and MuMode; all cases also run under `-fcheck=all`.
 
 ---
 

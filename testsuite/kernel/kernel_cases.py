@@ -72,6 +72,30 @@ def _scattering_file_constant(energyfile, temps, gamma, z, out):
     fs.createOutput(str(out), overwrite=True)
 
 
+def _spin_split_copy(src, dst, split=0.03):
+    """Spin-polarised copy of a one-spin file: rigid exchange splitting +-split [eV]."""
+    import shutil
+    shutil.copy(src, dst)
+    with h5py.File(dst, 'r+') as f:
+        e = f['energies'][()]
+        f['up/energies'] = e - split
+        f['dn/energies'] = e + split
+        del f['energies']
+        for name in ('momentsDiagonal', 'momentsDiagonalBfield'):
+            if name in f:
+                f['up/' + name] = f[name][()]
+                f['dn/' + name] = f[name][()]
+                del f[name]
+        gapped = bool(f['.bands/bandgap/gapped'][()])
+        if gapped:
+            raise ValueError('spin split copy implemented for metals only')
+        f['.bands/bandgap/up/gapped'] = False
+        f['.bands/bandgap/dn/gapped'] = False
+        f['.bands/ispin'][...] = 2
+        f['.kmesh/weightsum'][...] = 1
+        f['.kmesh/weights'][...] = f['.kmesh/weights'][()] / 2.0
+
+
 def _custom_mesh_copy(src, dst):
     """Same k-points and weights, flagged as a custom (refined-style) mesh: nkx=nky=nkz=1."""
     import shutil
@@ -134,6 +158,8 @@ def build_inputs(workdir):
         f = w / f'{name}_scat_const.hdf5'
         if not f.exists():
             _scattering_file_constant(w / ef, EQUIV_T, 4e-3, 0.8, f)
+    if not (w / 'metal_spin.hdf5').exists():
+        _spin_split_copy(w / 'metal.hdf5', w / 'metal_spin.hdf5')
     if not (w / 'semi_custom.hdf5').exists():
         _custom_mesh_copy(w / 'semi.hdf5', w / 'semi_custom.hdf5')
     if not (w / 'semi_wperturbed.hdf5').exists():
@@ -198,6 +224,20 @@ def cases():
         + "[MuMode]\n[[Scattering]]\nTemperature = 300\nMuMinimum = -0.2\nMuMaximum = 0.2\n"
           "MuPoints = 5\nScatteringRate = 5e-3\nQuasiParticleWeight = 0.85\n",
         ['metal', 'highT', 'mumode'])
+    # ---- spin-polarised metal (rigid exchange splitting of the metal model)
+    MS = '{W}/metal_spin.hdf5'
+    add('metal_spin_updn', _general(MS, 'temp')
+        + _temp('TMinimum = 20\nTMaximum = 400\nTPoints = 3\n'
+                'UpScatteringCoefficients = 2e-3 1e-6\nDnScatteringCoefficients = 3e-3\n'
+                'QuasiParticleCoefficients = 0.9 -1e-4\n'),
+        ['metal', 'spin', 'lowT', 'highT', 'poly'])
+    add('metal_spin_energycoeff', _general(MS, 'temp', fermi=False)
+        + _temp(_poly(100, 300, 2, '2e-3', '1.0', extra='EnergyCoefficients = 1e-2 5e-2\n')),
+        ['metal', 'spin', 'highT', 'poly', 'energycoeff', 'digamma'], expect='changes-by-design')
+    add('metal_spin_mumode', _general(MS, 'mu')
+        + "[MuMode]\n[[Scattering]]\nTemperature = 100\nMuMinimum = -0.1\nMuMaximum = 0.1\n"
+          "MuPoints = 3\nScatteringRate = 4e-3 6e-3\nQuasiParticleWeight = 0.9 0.8\n",
+        ['metal', 'spin', 'mumode'])
     # ---- semiconductor
     add('semi_poly_lowT', _general(S, 'temp')
         + _temp(_poly(20, 120, 5, '1e-3 1e-6', '1.0')), ['semi', 'lowT', 'poly'],
