@@ -20,6 +20,7 @@ import logging
 import os
 import re
 
+import h5py
 import numpy as np
 
 from scattering.fullscattering import FullScattering
@@ -143,7 +144,10 @@ def convert(energyfile, linewidthfiles, outname, epwout=None, efermi=None, fsthi
     usez           : take Z of states inside the window from epwout (else Z = 1)
     zclip          : clip Z > 1 to 1 instead of refusing
 
-    Gamma = |Im Sigma| (a half-width) in eV. Returns a summary dict.
+    Gamma = |Im Sigma| (a half-width) in eV. The states that received EPW
+    values (inside the window at every temperature) are recorded in the
+    dataset .lepw/inside [spins, nkp, nbands], ignored by the kernel and
+    used by `lepw analyse`. Returns a summary dict.
   '''
   scat = FullScattering(energyfile)
   spins, nkp, nbands = scat.getDependencies()
@@ -189,6 +193,7 @@ def convert(energyfile, linewidthfiles, outname, epwout=None, efermi=None, fsthi
   nt = len(temps)
   gamma = np.zeros((nt, 1, nkp, nbands), dtype=np.float64)
   zqp = np.ones_like(gamma)
+  insideall = np.ones((nkp, nbands), dtype=bool)
   summary = {'temps': temps, 'efermi': efermi, 'fsthick': fsthick, 'kdev': kdev,
              'edev': 0.0, 'inside': [], 'filler': [], 'gmin': [], 'gmax': [], 'zclipped': 0}
 
@@ -212,6 +217,9 @@ def convert(energyfile, linewidthfiles, outname, epwout=None, efermi=None, fsthi
     filler = fillerscale * gin.max()
     gamma[it, 0] = filler
     gamma[it, 0, k0[inside], b0[inside]] = gin
+    mask = np.zeros((nkp, nbands), dtype=bool)
+    mask[k0[inside], b0[inside]] = True
+    insideall &= mask
     summary['inside'].append(int(inside.sum()))
     summary['filler'].append(filler)
     summary['gmin'].append(gin.min())
@@ -240,4 +248,8 @@ def convert(energyfile, linewidthfiles, outname, epwout=None, efermi=None, fsthi
   scat.defineTemperatureList(temps)
   scat.defineScatteringRates(gamma, qpweight=zqp if usez else None)
   scat.createOutput(outname, overwrite=overwrite)
+  with h5py.File(outname, 'r+') as h5:
+    h5['.lepw/inside'] = insideall[None, ...].astype(np.int8)
+    h5['.lepw/efermi'] = efermi
+    h5['.lepw/fsthick'] = fsthick
   return summary

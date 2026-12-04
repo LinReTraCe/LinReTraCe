@@ -331,6 +331,12 @@ After the EPW run (`elecselfen = .true.`, `filkf = 'kfine.dat'`, `iverbosity = 1
 `lepw convert energy.hdf5 --linewidth 'linewidth.elself.*K' --epw-out epw.out -o scattering.hdf5`
 
 Γ is |Im Σ| (a half-width), converted from meV to eV. The EPW energies are checked against the energy file (`--etol`, default 1 meV) and the k-point coordinates in the EPW output against those of the energy file. States outside the Fermi window `fsthick` get the largest Γ of that temperature (`--filler-scale` to vary it), and Γ is bounded below by `--floor`. `--z` takes the quasi-particle weight of states inside the window from the EPW output (Z = 1 otherwise); values above 1 stop the conversion unless `--z-clip` is given.
+
+`lepw analyse energy.hdf5 scattering.hdf5 --window -0.1 0 --window 0 0.1 -o stats.dat`
+
+prints, per temperature, the Fermi-surface average of Γ (weight -df/dε at the chemical potential μ(T) of the electron count), separately for states above and below μ, with standard deviation, minimum and maximum; the transport-equivalent constant Γ per direction, which reproduces the Boltzmann conductivity σ_aa of the full rate and is the baseline for comparing the Seebeck coefficient with a constant rate; and k-weighted statistics in energy windows relative to μ(T). States that `lepw convert` filled are excluded. It works for any scattering file on the k-points of the energy file.
+
+A constant rate on top of a scattering file, e.g. for impurity scattering, is set in the configuration file with `ScatteringOffset` (eV); a temperature polynomial with `ScatteringCoefficients`.
 ### Config File
 LinReTraCe itself is configured via a free format configuration file. `lconfig` provides a minimal starting point through interactive questioning. Its main purpose is to define which quantities should be calculated at which precision in addition to mode-specific sub configurations. The temperature mode, e.g. further supports impurity levels, impurity bands, and homogeneous doping. For a full description see `documentation/configspec`.
 ### LinReTraCe

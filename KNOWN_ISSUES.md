@@ -20,7 +20,7 @@ analysis.
 - *Confidence*: whether the diagnosis is confirmed by a reproducer or is still
   a reading of the code.
 
-Last updated: 2026-12-03 (patch epw-10).
+Last updated: 2026-12-04 (patch epw-12).
 
 ---
 
@@ -825,6 +825,27 @@ output, and returns exit status 0. Every check that ends in
 cannot tell a failed run from a successful one except by the missing output
 file. `error stop` (Fortran 2008) instead of `stop` would return a non-zero
 status; the MPI branch already aborts with -1.
+
+---
+
+### KI-21 — `lwann` ignores `case_wsvec.dat` (Wannier90 `use_ws_distance`)
+
+| | |
+|---|---|
+| Severity | low (consistency with other Wannier90 consumers) |
+| Confidence | confirmed (by reading; not yet quantified) |
+| Location | `structure/wannier.py:_readHr`, `structure/es.py:_ftHamiltonian` |
+
+Since version 3.0, Wannier90 interpolates with `use_ws_distance = .true.` by
+default: each hopping H(R) is split over the equivalent lattice vectors listed
+in `case_wsvec.dat`. `lwann` uses `case_hr.dat` alone, i.e. the plain
+Fourier sum. Its bands can therefore differ slightly from Wannier90's own band
+plot. EPW interpolates with its own Wigner-Seitz vectors; with
+`use_ws = .false.` (its default) it agrees with `lwann`: 0.01 meV on the
+Ta2PdSe6 test run. `lepw convert` compares every EPW energy with the energy
+file and stops on a mismatch, so an inconsistent setting cannot pass
+unnoticed. Fix: read `case_wsvec.dat` when present and apply the same
+splitting.
 
 ---
 

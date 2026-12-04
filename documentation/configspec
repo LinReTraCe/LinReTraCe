@@ -39,7 +39,11 @@ ScatteringText     = (default = None)                  # if existent use all the
                                                        # polarized:   5 columns: Temp GammaUp(T) GammaDn(T) ZUp(T) ZDn(T)
                                                        # allows for arbitrary temperature dependence, however no momentum / band dependence
 ScatteringOffset   = (default = 0)                     # in combination with ScatteringFile or ScatterintText
-                                                       # adds an additional constant scattering rate
+                                                       # adds an additional constant scattering rate [eV] to every state,
+                                                       # before the multiplication with the quasi-particle weight
+                                                       # With ScatteringFile, ScatteringCoefficients (unpolarized only) adds the
+                                                       # polynomial below on top of the file's rates, and QuasiParticleCoefficients
+                                                       # combines with its weights as 1/Z = 1/Z_file + 1/Z_config - 1
 
                                                        # if we do NOT have a Scattering file we can supply a temperature range [K]
                                                        # and a polynomial for the scattering rate and the quasi particle weights

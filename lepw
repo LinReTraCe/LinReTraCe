@@ -8,10 +8,15 @@ lepw: LinReTraCe interface to EPW electron self-energies.
 
   lepw convert energy.hdf5 --epw-out epw.out --linewidth 'linewidth.elself.*K' -o scattering.hdf5
       EPW self-energies on these k-points -> LinReTraCe scattering file.
+
+  lepw analyse energy.hdf5 scattering.hdf5 [--window EMIN EMAX ...]
+      Fermi-surface and energy-window statistics of the scattering rate.
 '''
 
 import argparse
 import glob
+
+import numpy as np
 import logging
 import os
 import sys
@@ -21,7 +26,7 @@ _root = Path(__file__).resolve().parent
 if str(_root) not in sys.path:
   sys.path.insert(0, str(_root))
 
-from scattering import epw
+from scattering import analysis, epw
 
 
 def parse_args():
@@ -51,7 +56,59 @@ def parse_args():
   cv.add_argument('--z-clip', action='store_true', help='with --z: set Z > 1 to 1 instead of stopping')
   cv.add_argument('-o', '--output', default='scattering.hdf5', help='scattering file to write (default: scattering.hdf5)')
   cv.add_argument('--force', action='store_true', help='overwrite an existing output file')
+
+  an = sub.add_parser('analyse', help='Fermi-surface and energy-window statistics of the scattering rate',
+                      description=analysis.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+  an.add_argument('energyfile', help='energy file')
+  an.add_argument('scatteringfile', help='scattering file on the k-points of the energy file')
+  an.add_argument('--window', nargs=2, type=float, action='append', default=[], metavar=('EMIN', 'EMAX'),
+                  help='energy window relative to mu(T) [eV]; repeatable')
+  an.add_argument('--mu', type=float, metavar='EV',
+                  help='fixed chemical potential [eV] (default: mu(T) from the electron count)')
+  an.add_argument('-o', '--output', metavar='FILE', help='also write a table, one row per temperature')
   return parser.parse_args()
+
+
+def _mev(values):
+  return ' '.join('{:9.3f}'.format(1e3 * v) for v in values)
+
+
+def run_analyse(args):
+  res = analysis.analyse(args.energyfile, args.scatteringfile, windows=args.window, mu=args.mu)
+  print('Gamma as stored (before Z), in meV. Fermi-surface statistics: weight -df/de, |e - mu| <= 10 kT.')
+  for r in res:
+    print()
+    print('T = {:.3f} K, mu = {:.5f} eV, {} states in the thermal window'.format(r['T'], r['mu'], r['nstates']))
+    if r['nstates'] == 0:
+      print('  no state within 10 kT of mu: the k-mesh is too coarse for this temperature')
+      continue
+    if r['weight_excluded'] > 1e-3:
+      print('  WARNING: {:.1%} of the -df/de weight lies on states outside the EPW window (excluded)'
+            .format(r['weight_excluded']))
+    print('  {:30s} {:>9s} {:>9s} {:>9s} {:>9s}'.format('', 'mean', 'std', 'min', 'max'))
+    print('  {:30s} {}'.format('Fermi surface, all', _mev(r['fs'])))
+    print('  {:30s} {}'.format('Fermi surface, e > mu', _mev(r['fs_e'])))
+    print('  {:30s} {}'.format('Fermi surface, e < mu', _mev(r['fs_h'])))
+    if r['transport'] is not None:
+      print('  {:30s} {}   (x, y, z)'.format('transport-equivalent', _mev(r['transport'])))
+    for emin, emax, n, *stats in r['windows']:
+      print('  {:30s} {}   ({} states, k-weighted)'.format(
+            'window [{:+.3f}, {:+.3f}] eV'.format(emin, emax), _mev(stats), n))
+  if args.output:
+    head = ['T[K]', 'mu[eV]', 'fs_mean', 'fs_std', 'fs_min', 'fs_max', 'fs_e_mean', 'fs_h_mean',
+            'tr_x', 'tr_y', 'tr_z']
+    for emin, emax in args.window:
+      head += ['w[{:+g},{:+g}]_{}'.format(emin, emax, q) for q in ('mean', 'std', 'min', 'max')]
+    rows = []
+    for r in res:
+      tr = r['transport'] if r['transport'] is not None else [np.nan] * 3
+      row = [r['T'], r['mu']] + [1e3 * v for v in list(r['fs']) + [r['fs_e'][0], r['fs_h'][0]] + list(tr)]
+      for w in r['windows']:
+        row += [1e3 * v for v in w[3:]]
+      rows.append(row)
+    np.savetxt(args.output, np.array(rows), fmt='%14.6e', header=' '.join(head) + '   (rates in meV)')
+    print('\nWrote {}'.format(args.output))
+  return 0
 
 
 def main():
@@ -60,6 +117,8 @@ def main():
                       format='%(name)s: %(levelname)s: %(message)s')
 
   try:
+    if args.command == 'analyse':
+      return run_analyse(args)
     if args.command == 'kpoints':
       nk = epw.writeKpoints(args.energyfile, args.output)
       print('Wrote {} k-points to {} (filkf for EPW).'.format(nk, args.output))
