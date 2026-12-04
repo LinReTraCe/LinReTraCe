@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Internal consistency checks of the Fortran kernel.
+
+These checks need no stored reference: each compares two runs that must agree
+by construction.
+
+  mpi_ranks          serial build vs MPI build on N ranks, every regression case
+  mode_equivalence   constant Gamma and Z given as polynomial, ScatteringText and
+                     ScatteringFile give the same transport and chemical potential
+  mumode_vs_constmu  TempMode with ConstantMu equals MuMode at the same T and mu
+  fermi_vs_digamma   at small Gamma the two occupation functions give the same mu
+
+Checks for the scattering extensions in development are listed in PENDING and
+reported as SKIP until the corresponding keywords exist.
+
+Usage
+  python3 testsuite/kernel/kernel_consistency.py --binary bin/linretrace \
+      [--mpi-binary path --mpirun "mpirun -np 3"] [--work /tmp/lrtc_cons] [--checks name ...]
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import h5py
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kernel_cases as kc  # noqa: E402
+
+RESULTS = []
+
+
+def report(name, ok, detail=''):
+    tag = {True: 'PASS', False: 'FAIL', None: 'SKIP'}[ok]
+    print(f'{tag}  {name}{"   " + detail if detail else ""}')
+    RESULTS.append((name, ok))
+
+
+def run(binary, text, work, tag, mpirun=None):
+    cfg = kc.write_config(text, work / 'inputs', work / tag)
+    rc, log = kc.run_config(binary, cfg, mpirun)
+    out = cfg.parent / 'out.hdf5'
+    if rc != 0 or not out.exists():
+        raise RuntimeError(f'kernel failed for {tag} (see {log})')
+    return out
+
+
+TRANSPORT = ('L11', 'L12', 'L22', 'L11B', 'L12B', 'L22B', '.quantities/mu', '.quantities/occupation',
+             '.quantities/carrier', '.quantities/electrons', '.quantities/holes', '.quantities/energy')
+
+
+# ---------------------------------------------------------------- checks
+
+def check_mpi_ranks(a, work):
+    if not (a.mpi_binary and a.mpirun):
+        report('mpi_ranks', None, 'needs --mpi-binary and --mpirun')
+        return
+    for c in kc.cases():
+        try:
+            ser = run(a.binary, c['config'], work, f'mpi/{c["name"]}/serial')
+            par = run(a.mpi_binary, c['config'], work, f'mpi/{c["name"]}/mpi', a.mpirun)
+        except RuntimeError as e:
+            report(f'mpi_ranks/{c["name"]}', False, str(e))
+            continue
+        ok, lines, worst = kc.compare_h5(ser, par, rtol=a.rtol, atol=0.0, atol_map=kc.residual_atol(ser))
+        report(f'mpi_ranks/{c["name"]}', ok, f'max rel dev {worst:.1e}' + ('' if ok else '\n' + '\n'.join(lines[:8])))
+
+
+def check_mode_equivalence(a, work):
+    for model, ef in (('metal', 'metal.hdf5'), ('semi', 'semi.hdf5')):
+        for fermi in (True, False):
+            g = kc._general('{W}/' + ef, 'temp', fermi=fermi)
+            poly = g + kc._temp(kc._poly(100, 400, 4, '4e-3', '0.8'))
+            text = g + kc._temp('ScatteringText = {W}/scat_const.txt\n')
+            hdf5 = g + kc._temp(f'ScatteringFile = {{W}}/{model}_scat_const.hdf5\n')
+            tag = f'modes/{model}_{"fermi" if fermi else "digamma"}'
+            outs = [run(a.binary, t, work, f'{tag}/{n}') for n, t in (('poly', poly), ('text', text), ('file', hdf5))]
+            for name, o in (('text', outs[1]), ('file', outs[2])):
+                ok, lines, worst = kc.compare_h5(outs[0], o, rtol=a.rtol, only=TRANSPORT,
+                                                 atol_map=kc.residual_atol(outs[0]))
+                report(f'mode_equivalence/{model}/{"fermi" if fermi else "digamma"}/poly_vs_{name}', ok,
+                       f'max rel dev {worst:.1e}' + ('' if ok else '\n' + '\n'.join(lines[:8])))
+
+
+def check_mumode_vs_constmu(a, work):
+    for model, ef, mu, T in (('metal', 'metal.hdf5', -0.08, 300.0), ('semi', 'semi.hdf5', -0.05, 600.0)):
+        g = '{W}/' + ef
+        tmode = (kc._general(g, 'temp')
+                 + kc._temp(kc._poly(T, T, 1, '3e-3', '0.85'), head=f'ConstantMu = {mu}\n'))
+        mmode = (kc._general(g, 'mu')
+                 + f"[MuMode]\n[[Scattering]]\nTemperature = {T}\nMuMinimum = {mu}\nMuMaximum = {mu}\n"
+                   "MuPoints = 1\nMuAbsolute = T\nScatteringRate = 3e-3\nQuasiParticleWeight = 0.85\n")
+        o1 = run(a.binary, tmode, work, f'mumode/{model}/temp')
+        o2 = run(a.binary, mmode, work, f'mumode/{model}/mu')
+        only = tuple(p for p in TRANSPORT if p.startswith('L'))
+        ok, lines, worst = kc.compare_h5(o1, o2, rtol=a.rtol, only=only)
+        report(f'mumode_vs_constmu/{model}', ok, f'max rel dev {worst:.1e}' + ('' if ok else '\n' + '\n'.join(lines[:8])))
+
+
+def check_fermi_vs_digamma(a, work, gamma=1e-5, tol=2e-4):
+    g = '{W}/metal.hdf5'
+    mus = []
+    for fermi in (True, False):
+        t = kc._general(g, 'temp', fermi=fermi) + kc._temp(kc._poly(200, 600, 3, f'{gamma}', '1.0'))
+        with h5py.File(run(a.binary, t, work, f'occ/{"fermi" if fermi else "digamma"}'), 'r') as f:
+            mus.append(f['.quantities/mu'][()])
+    dev = float(np.max(np.abs(mus[0] - mus[1])))
+    report('fermi_vs_digamma/metal', dev < tol, f'max |dmu| = {dev:.1e} eV (tolerance {tol:.0e})')
+
+
+CHECKS = {
+    'mpi_ranks': check_mpi_ranks,
+    'mode_equivalence': check_mode_equivalence,
+    'mumode_vs_constmu': check_mumode_vs_constmu,
+    'fermi_vs_digamma': check_fermi_vs_digamma,
+}
+
+# Checks for the scattering extensions, enabled once the keywords exist.
+PENDING = {
+    'zero_terms_are_inert':
+        'ScatteringDOS = 0, FermiLiquid = 0 and zero EnergyCoefficients reproduce the run without them bitwise',
+    'bare_equals_physical_at_Z1':
+        'EnergyReference bare and physical agree for Z = 1, no band shifts and mu = mu_0',
+    'dos_matches_python':
+        'kernel DOS on its grid equals structure.dos.calcDOS for the same mesh, kernel and width',
+    'dos_uniform_Z_identity':
+        'physical D at width eta equals bare D at width eta/Z for uniform Z',
+    'dos_parabolic_band':
+        'Gamma_DOS follows sqrt(e - e_0) near the band bottom of a parabolic band',
+    'fermi_liquid_equivalence':
+        'FermiLiquid = A equals ScatteringCoefficients 0 0 A(pi kB)^2 plus EnergyCoefficients 0 0 A',
+    'mu_dependent_terms_fixed_mu':
+        'with ConstantMu, the mu-dependent terms give identical results in Fermi and digamma ordering paths',
+    'additive_terms_mode_equivalence':
+        'each new term added to polynomial, text and file modes gives identical results for identical inputs',
+    'default_eta_reproducible':
+        'default broadening is printed, independent of the MPI rank count, and scales as 1/N_k per direction',
+}
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--binary', required=True)
+    p.add_argument('--mpi-binary', default=None)
+    p.add_argument('--mpirun', default=None)
+    p.add_argument('--work', default='/tmp/lrtc_consistency')
+    p.add_argument('--rtol', type=float, default=1e-10)
+    p.add_argument('--checks', nargs='*', default=None)
+    a = p.parse_args(argv)
+
+    work = Path(a.work)
+    kc.build_inputs(work / 'inputs')
+    for name, fn in CHECKS.items():
+        if a.checks is None or name in a.checks:
+            try:
+                fn(a, work)
+            except RuntimeError as e:
+                report(name, False, str(e))
+    for name, what in PENDING.items():
+        if a.checks is None or name in a.checks:
+            report(name, None, 'pending: ' + what)
+    nfail = sum(1 for _, ok in RESULTS if ok is False)
+    print(f'\n{nfail} failed, {sum(1 for _, ok in RESULTS if ok)} passed, '
+          f'{sum(1 for _, ok in RESULTS if ok is None)} skipped')
+    return 1 if nfail else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

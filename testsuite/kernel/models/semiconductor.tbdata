@@ -1,0 +1,38 @@
+begin hopping
+  # rx ry rz orb1 orb2 hopping.real
+  # two orbitals on one site, split by 1.4 eV, weakly hybridised:
+  # gapped (about 0.2 eV), asymmetric valence and conduction bandwidths
+   0  0  0     1 1 -0.70
+   0  0  0     2 2  0.70
+   0  0 +1     1 1 -0.08
+   0  0 -1     1 1 -0.08
+   0 +1  0     1 1 -0.08
+   0 -1  0     1 1 -0.08
+  +1  0  0     1 1 -0.08
+  -1  0  0     1 1 -0.08
+   0  0 +1     2 2  0.12
+   0  0 -1     2 2  0.12
+   0 +1  0     2 2  0.12
+   0 -1  0     2 2  0.12
+  +1  0  0     2 2  0.12
+  -1  0  0     2 2  0.12
+   0  0 +1     1 2  0.03
+   0  0 -1     1 2  0.03
+   0  0 +1     2 1  0.03
+   0  0 -1     2 1  0.03
+end hopping
+
+begin atoms
+   1 0 0 0
+end atoms
+
+begin orbitals
+   1 0 0 0
+   2 0 0 0
+end orbitals
+
+begin real_lattice
+4.0 0.0 0.0
+0.0 4.0 0.0
+0.0 0.0 4.0
+end real_lattice
