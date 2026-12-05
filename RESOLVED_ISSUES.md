@@ -5,7 +5,7 @@ been closed, with the patch that closed them and the evidence. Kept for
 provenance: the numbers `KI-Rnn` and `PERF-Rnn` are permanent and cited in
 tests and code comments. New entries get the next free number.
 
-Last updated: 2026-12-04 (patch scat-13).
+Last updated: 2026-12-05 (patch scat-15).
 
 ---
 
@@ -1122,7 +1122,9 @@ the largest value for states within `--sym-window` (default 1 eV) of the
 Fermi level and stops above `--sym-tol` (default 10 meV) on every symmetrised
 mesh (`--irreducible`, `--wien2k`, `lwann refine` of a wedge). The message
 lists the remedies in order of impact: a denser Wannier90 k-mesh, with the
-largest hopping at the edge of the Wannier90 supercell as indicator;
+largest hopping beyond the inscribed radius of the Wannier90 supercell as
+indicator (distance between the Wannier centres, `|R + τ_n - τ_m|`; half the
+shortest supercell vector as radius);
 `use_ws_distance` with `write_ndegen_applied` (omitted when `case_wsvec.dat`
 shows both); a frozen window covering the transport range; symmetry-adapted
 Wannier functions. `--check-symmetry [N]` samples N random k-points and their

@@ -113,6 +113,7 @@ class Wannier90Calculation(DftCalculation):
     maxarr = np.array([np.max(self.kpoints[:,i]) for i in range(3)])
     spacing = (1-maxarr+minarr) # minarr is > 0 for shifted grids
     self.nkx, self.nky, self.nkz = [int(np.around(1./i)) for i in spacing]
+    self.w90mesh = (self.nkx, self.nky, self.nkz) # Wannier90 k-mesh; kept when --kmesh overrides
     logger.info("   Momentum Grid:  {} x {} x {}".format(self.nkx,self.nky,self.nkz))
     logger.info("   Momentum Shift: {}".format(self.kshift))
 
@@ -325,18 +326,44 @@ class Wannier90Calculation(DftCalculation):
 
   def _edgeHopping(self):
     '''
-      Largest |H(R)| (per lattice vector, i.e. divided by its degeneracy) in
-      the outer quarter of the Wannier90 supercell, and the largest
-      inter-cell hopping, both in eV.  A slow decay at the edge means that
-      the Wannier90 k-mesh is too coarse for an accurate interpolation.
+      Decay of the hoppings at the edge of the Wannier90 supercell.
+
+      The supercell is spanned by N_i a_i (N_i: k-mesh of case.nnkp); its
+      Wigner-Seitz cell has the inscribed radius r_in, half the shortest
+      supercell vector.  A hopping H_mn(R) = <m0|H|nR> spans the distance
+      |R + tau_n - tau_m| between the Wannier centres (case.wout, else the
+      projection centres of case.nnkp).  Hoppings that are
+      not small beyond r_in are aliased by the Fourier interpolation: the
+      Wannier90 k-mesh is too coarse.
+
+      Returns (largest |H_mn(R)| / ndegen with distance >= r_in,
+               largest |H_mn(R)| / ndegen of all non-local terms, r_in), in eV and Ang.
     '''
-    dist = np.linalg.norm(np.asarray(self.rlist, dtype=np.float64) @ np.asarray(self.rvec), axis=1)
-    hmax = np.zeros(dist.shape[0])
-    for hr in self.hrlist:
-      hmax = np.maximum(hmax, np.abs(hr).max(axis=(1,2)) / self.rmultiplicity)
-    outer = dist >= 0.75 * dist.max()
-    inter = dist > 1e-8
-    return hmax[outer].max(), hmax[inter].max() if np.any(inter) else 0.0
+    rvec  = np.asarray(self.rvec, dtype=np.float64)
+    scell = np.asarray(self.w90mesh, dtype=np.float64)[:,None] * rvec
+    n     = np.arange(-3, 4)
+    combo = np.array(np.meshgrid(n, n, n, indexing='ij')).reshape(3,-1).T
+    combo = combo[np.any(combo != 0, axis=1)]
+    r_in  = 0.5 * np.linalg.norm(combo @ scell, axis=1).min()
+
+    ''' final Wannier centres where available (case.wout): they define the
+        functions of case_hr.dat; projection centres otherwise '''
+    tau   = self._readWannierCentres()
+    if tau is None:
+      tau = self.plist
+    tau   = np.asarray(tau, dtype=np.float64)
+    dtau  = tau[None,:,:] - tau[:,None,:]                  # tau_n - tau_m, (m, n, 3)
+    edge, largest = 0.0, 0.0
+    for ir, rr in enumerate(np.asarray(self.rlist, dtype=np.float64)):
+      dist = np.linalg.norm((rr[None,None,:] + dtau) @ rvec, axis=-1)
+      habs = np.zeros(dist.shape)
+      for hr in self.hrlist:
+        habs = np.maximum(habs, np.abs(hr[ir]) / self.rmultiplicity[ir])
+      if np.any(dist > 1e-6):
+        largest = max(largest, habs[dist > 1e-6].max())
+      if np.any(dist >= r_in):
+        edge = max(edge, habs[dist >= r_in].max())
+    return edge, largest, r_in
 
   def _wsCorrected(self):
     '''
@@ -371,7 +398,7 @@ class Wannier90Calculation(DftCalculation):
     if not sources:
       return
 
-    edge, inter = self._edgeHopping()
+    edge, inter, r_in = self._edgeHopping()
     for label, energies, spreads, stop in sources:
       inwin, allmax = [], 0.0
       for ek, sk in zip(energies, spreads):
@@ -383,13 +410,14 @@ class Wannier90Calculation(DftCalculation):
       logger.info('Symmetry of the interpolated bands ({} k-points): largest star spread '
                   '{:.3f} meV within {:g} eV of mu, {:.3f} meV over all bands.'.format(
                   label, 1e3*winmax, self.symwindow, 1e3*allmax))
-      logger.info('   Largest hopping in the outer quarter of the Wannier90 supercell: '
-                  '{:.2f} meV ({:.2g} of the largest inter-cell hopping).'.format(
-                  1e3*edge, edge/inter if inter > 0 else 0.0))
+      logger.info('   Largest hopping beyond the inscribed radius of the Wannier90 supercell '
+                  '({:.2f} Ang): {:.2f} meV ({:.1e} of the largest hopping).'.format(
+                  r_in, 1e3*edge, edge/inter if inter > 0 else 0.0))
       if winmax <= self.symtol:
         continue
       remedies = ['a denser Wannier90 k-mesh (mp_grid; repeat the non-self-consistent DFT step '
-                  'and Wannier90); the largest hopping at the supercell edge is {:.1f} meV'.format(1e3*edge)]
+                  'and Wannier90); the largest hopping beyond the inscribed radius of the Wannier90 '
+                  'supercell is {:.1f} meV'.format(1e3*edge)]
       if not self._wsCorrected():
         remedies.append('use_ws_distance = .true. and write_ndegen_applied = .true. (Wannier90 >= 4.0.3)')
       remedies += ['a frozen window (dis_froz_max) that covers the energy range of transport',
