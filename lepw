@@ -4,7 +4,9 @@
 lepw: LinReTraCe interface to EPW electron self-energies.
 
   lepw kpoints energy.hdf5 -o kfine.dat
-      k-points of an energy file as EPW filkf list (crystal coordinates).
+      k-points of an energy file as EPW filkf list (crystal coordinates), with
+      the weights of the file; an irreducible energy file (lwann --irreducible)
+      gives an irreducible list.
 
   lepw convert energy.hdf5 --epw-out epw.out --linewidth 'linewidth.elself.*K' -o scattering.hdf5
       EPW self-energies on these k-points -> LinReTraCe scattering file.
@@ -35,7 +37,14 @@ def parse_args():
   parser.add_argument('--debug', action='store_true', help=argparse.SUPPRESS)
   sub = parser.add_subparsers(dest='command', required=True)
 
-  kp = sub.add_parser('kpoints', help='write the k-points of an energy file as EPW filkf list')
+  kp = sub.add_parser('kpoints', help='write the k-points of an energy file as EPW filkf list',
+                      description='Write the k-points of an energy file as EPW filkf list (crystal '
+                                  'coordinates), in the order of the energy file, with the k-point '
+                                  'weights of the file normalised to 1. No option is needed for '
+                                  'irreducible or refined meshes: the list is whatever the energy '
+                                  'file holds, e.g. the irreducible wedge of lwann --irreducible, '
+                                  'weighted by multiplicity. EPW then computes the self-energies at '
+                                  'these points only.')
   kp.add_argument('energyfile', help='LinReTraCe energy file (e.g. from lwann)')
   kp.add_argument('-o', '--output', default='kfine.dat', help='filkf file to write (default: kfine.dat)')
 

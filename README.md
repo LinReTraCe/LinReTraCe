@@ -341,6 +341,8 @@ Simplistic temperature dependencies (polynomial) on the other hand can be genera
 
 `lepw kpoints energy.hdf5 -o kfine.dat`
 
+The list holds whatever the energy file holds, weighted with its k-point weights. An energy file written with `lwann --irreducible` therefore gives the irreducible wedge, and EPW evaluates the self-energy only there; no `lepw` option is involved. `lepw convert` and the kernel then work on the same reduced mesh.
+
 After the EPW run (`elecselfen = .true.`, `filkf = 'kfine.dat'`, `iverbosity = 1`; same Wannier Hamiltonian as the energy file):
 
 `lepw convert energy.hdf5 --linewidth 'linewidth.elself.*K' --epw-out epw.out -o scattering.hdf5`
